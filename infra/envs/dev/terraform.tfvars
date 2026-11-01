@@ -1,6 +1,8 @@
 # Dev settings. Terraform loads this file automatically.
 aws_region = "us-east-1"
 
+repository_name = "app-image-dev"
+
 # Empty selects the first two available standard AZs.
 # To select explicitly: ["us-east-1a", "us-east-1b"]
 availability_zones = []

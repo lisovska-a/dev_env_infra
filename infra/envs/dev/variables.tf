@@ -1,3 +1,8 @@
+variable "repository_name" {
+  description = "Private ECR repository name; use a name ending in -dev to match IAM permissions."
+  type        = string
+}
+
 variable "aws_region" {
   description = "AWS region for the dev infrastructure. Keep consistent with bootstrap."
   type        = string

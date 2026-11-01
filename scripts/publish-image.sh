@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+PROFILE="${AWS_PROFILE:-terraform-dev}"
+export AWS_PROFILE="$PROFILE" AWS_PAGER=""
+
+for tool in aws terraform docker git; do
+  command -v "$tool" >/dev/null || { echo "Missing command: $tool" >&2; exit 1; }
+done
+docker info >/dev/null
+docker buildx version >/dev/null
+
+COMMIT="$(git -C "$ROOT_DIR" rev-parse --short=12 HEAD)"
+TAG="${1:-$COMMIT-$(date -u +%Y%m%d%H%M%S)}"
+[[ "$TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] || {
+  echo "Invalid image tag: $TAG" >&2; exit 1;
+}
+mkdir -p "$ROOT_DIR/.build"
+LOG_FILE="$ROOT_DIR/.build/publish-$TAG.log"
+exec > >(tee "$LOG_FILE") 2>&1
+trap 'echo "Publish failed. See $LOG_FILE" >&2' ERR
+
+# Requires ECR to have been applied and its output saved in remote state.
+REPOSITORY_URL="$(terraform -chdir="$ROOT_DIR/infra/envs/dev" output -raw ecr_repository_url)"
+REGISTRY="${REPOSITORY_URL%%/*}"
+REPOSITORY_NAME="${REPOSITORY_URL#*/}"
+if [[ "$REGISTRY" =~ ^432649419320\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com$ ]]; then
+  REGION="${BASH_REMATCH[1]}"
+else
+  echo "Unexpected registry: $REGISTRY" >&2
+  exit 1
+fi
+
+echo "Publishing $REPOSITORY_URL:$TAG for linux/amd64"
+aws --profile "$PROFILE" --region "$REGION" sts get-caller-identity
+aws --profile "$PROFILE" --region "$REGION" ecr get-login-password \
+  | docker login --username AWS --password-stdin "$REGISTRY"
+docker buildx build --platform linux/amd64 --provenance=false --progress plain \
+  --label "org.opencontainers.image.revision=$COMMIT" \
+  --tag "$REPOSITORY_URL:$TAG" --push "$ROOT_DIR/app"
+
+DIGEST="$(aws --profile "$PROFILE" --region "$REGION" ecr describe-images \
+  --repository-name "$REPOSITORY_NAME" --image-ids "imageTag=$TAG" \
+  --query 'imageDetails[0].imageDigest' --output text)"
+[[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "Invalid image digest: $DIGEST" >&2; exit 1; }
+IMAGE_URI="$REPOSITORY_URL@$DIGEST"
+printf '%s\n' "$IMAGE_URI" > "$ROOT_DIR/.build/image-uri.txt"
+printf '%s\n' "$IMAGE_URI" > "$ROOT_DIR/.build/image-uri-$TAG.txt"
+printf '\nPublish succeeded.\nTag: %s\nImage URI for user data: %s\nSaved URI: %s\nLog: %s\n' \
+  "$TAG" "$IMAGE_URI" "$ROOT_DIR/.build/image-uri.txt" "$LOG_FILE"
