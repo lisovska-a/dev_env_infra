@@ -92,6 +92,56 @@ Bootstrap handles initialization. Planning and applying remain manual steps.
 Initialization alone does not provision application infrastructure or necessarily
 create a state object; resource state is persisted when Terraform has state to save.
 
+## Network step
+
+`infra/modules/network` creates `vpc-dev` (`10.0.0.0/16`) across two AZs:
+
+| Tier | AZ A | AZ B | Default route |
+| --- | --- | --- | --- |
+| Web | `10.0.0.0/24` | `10.0.1.0/24` | Internet gateway |
+| App | `10.0.2.0/24` | `10.0.3.0/24` | NAT in web A |
+| DB | `10.0.4.0/24` | `10.0.5.0/24` | None; isolated |
+
+Web subnets are public through their route table; automatic public instance IPs
+are disabled on all subnets. A single NAT serves both app subnets, so NAT egress
+depends on AZ A and traffic from AZ B can incur cross-AZ charges.
+
+The S3 gateway endpoint adds a service-prefix route to the app route table.
+Four interface endpoints (`ecr.api`, `ecr.dkr`, `ssm`, `ssmmessages`) each create
+an interface in both app subnets, with private DNS enabled. Their security group
+accepts HTTPS only from `app-dev`, the SG intended for the later backend ASG.
+That app SG currently has outbound access and no inbound rules; ALB access will
+be added with the application step. Current SSM agents use `ssmmessages`; the
+legacy `ec2messages` endpoint is not created. Endpoints use the default service
+endpoint policies; instance IAM policies must still authorize API calls.
+
+The default infrastructure region is `us-east-1`, matching the current bootstrap
+setup. Change `aws_region` if your chosen region differs. Optional
+`availability_zones` selects an explicit pair; otherwise the first two available
+standard AZ names are selected. Keep the selected pair stable after creation.
+
+After adding the AWS provider and module, initialize again, then review the plan:
+
+```bash
+export AWS_PROFILE=terraform-dev
+terraform -chdir=infra/envs/dev init
+terraform -chdir=infra/envs/dev plan -out=network.tfplan
+terraform -chdir=infra/envs/dev apply network.tfplan
+terraform -chdir=infra/envs/dev output network
+```
+
+Interface endpoints have hourly and data-processing charges, in addition to the
+NAT gateway. To remove all four interface endpoints and their SG later, keep this
+setting in a local `.tfvars` file so subsequent plans do not recreate them:
+
+```hcl
+enable_interface_endpoints = false
+```
+
+For example, save it as `infra/envs/dev/terraform.tfvars`, then run the normal
+plan/apply commands. The S3 gateway endpoint and NAT stay in place. No EC2, ALB,
+or RDS instances are created by this network step.
+
 Bootstrap resources are separate from the environment's Terraform lifecycle.
 Destroy the environment before removing the role or bucket. When retiring the lab,
 remove all state-object versions and delete markers before deleting the bucket.
