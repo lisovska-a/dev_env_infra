@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Future launch-template user data: Debian 12 x86_64 with cloud-init and systemd.
+# Launch-template user data: Ubuntu 24.04 LTS x86_64 with cloud-init and systemd.
 # Render using templatefile() with aws_region and app_image (repository@sha256:...).
 # Run as root; AWS credentials come from the instance profile, not this template.
 export DEBIAN_FRONTEND=noninteractive
@@ -11,16 +11,32 @@ APP_IMAGE="${app_image}"
 apt-get update
 apt-get install -y ca-certificates curl
 
-# Install SSM first so Docker/application bootstrap failures can be investigated.
-curl --fail --show-error --location --retry 5 \
-  "https://s3.$AWS_DEFAULT_REGION.amazonaws.com/amazon-ssm-$AWS_DEFAULT_REGION/latest/debian_amd64/amazon-ssm-agent.deb" \
-  --output /tmp/amazon-ssm-agent.deb
-dpkg --install /tmp/amazon-ssm-agent.deb
-systemctl enable --now amazon-ssm-agent
-rm /tmp/amazon-ssm-agent.deb
+# Official Ubuntu AMIs usually have the Snap agent. Do not install a second copy.
+if command -v snap >/dev/null && snap list amazon-ssm-agent >/dev/null 2>&1; then
+  snap start --enable amazon-ssm-agent
+elif systemctl cat amazon-ssm-agent.service >/dev/null 2>&1; then
+  systemctl enable --now amazon-ssm-agent
+else
+  apt-get install -y snapd
+  systemctl enable --now snapd.socket
+  snap wait system seed.loaded
+  snap install amazon-ssm-agent --classic
+  snap start --enable amazon-ssm-agent
+fi
 
-apt-get install -y docker.io awscli
+apt-get install -y docker.io unzip
 systemctl enable --now docker
+
+# Install CLI v2 independently of distro package availability.
+if ! command -v aws >/dev/null; then
+  AWS_CLI_DIR="$(mktemp -d)"
+  curl --fail --show-error --location --retry 5 \
+    https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip \
+    --output "$AWS_CLI_DIR/awscliv2.zip"
+  unzip -q "$AWS_CLI_DIR/awscliv2.zip" -d "$AWS_CLI_DIR"
+  "$AWS_CLI_DIR/aws/install" --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
+  rm -rf "$AWS_CLI_DIR"
+fi
 
 [[ "$APP_IMAGE" == *@sha256:* ]] || { echo "Use an immutable image digest." >&2; exit 1; }
 REGISTRY="$(printf '%s' "$APP_IMAGE" | cut -d/ -f1)"

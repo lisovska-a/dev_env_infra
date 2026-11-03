@@ -1,0 +1,13 @@
+variable "vpc_id" {
+  type = string
+}
+
+variable "public_subnet_ids" {
+  description = "Public web subnets in two availability zones."
+  type        = list(string)
+}
+
+variable "app_security_group_id" {
+  description = "Existing app SG; receive HTTP only from the ALB SG."
+  type        = string
+}

@@ -170,15 +170,16 @@ docker run --rm -p 8000:8000 app-dev
 The ECR module declares the private `app-image-dev` repository with AES256
 encryption, immutable tags, and scanning on push. Dev teardown uses
 `force_delete = true`: `terraform destroy` also deletes images in this repository.
-No EC2, ASG, ALB, or database resources are added by this step.
+The full dev configuration now also includes the backend ASG and ALB described below.
 
-Create ECR through the normal reviewed Terraform workflow (the network should
-remain unchanged), then publish:
+The repository must exist before publishing. If starting from an empty environment,
+use a one-time targeted plan/apply to create ECR before the backend that needs its
+image. Targeting is only for this initial artifact dependency; use full plans afterward:
 
 ```bash
 export AWS_PROFILE=terraform-dev
 terraform -chdir=infra/envs/dev init
-terraform -chdir=infra/envs/dev plan -out=ecr.tfplan
+terraform -chdir=infra/envs/dev plan -target=module.ecr -out=ecr.tfplan
 terraform -chdir=infra/envs/dev apply ecr.tfplan
 bash scripts/publish-image.sh
 ```
@@ -203,48 +204,97 @@ The image reference is a Docker URI, not a browser link:
 `432649419320.dkr.ecr.us-east-1.amazonaws.com/app-image-dev@sha256:...`.
 If publishing fails, consult that run's log; an older `image-uri.txt` may remain.
 
-## Future EC2 user data: Debian and SSM
+## Backend ASG, ALB, and SSM
 
-`infra/templates/app-user-data.sh.tftpl` is prepared for a Debian 12 x86-64 AMI
-with cloud-init and systemd. Debian's AMIs normally do not include SSM Agent;
-verify the selected AMI when implementing the launch template. The template is
-not attached to any resource yet. The future launch template will render it with:
+`infra/modules/alb` creates a public HTTP ALB in both web subnets, a target group
+on port 8000 with `/health` checks, and an HTTP listener on port 80. The ALB SG
+accepts public HTTP and can connect only to the app SG on port 8000. App ingress
+allows only that ALB SG; port 22 stays closed. HTTPS is a later domain/ACM step.
 
-```hcl
-user_data = base64encode(templatefile("${path.root}/../../templates/app-user-data.sh.tftpl", {
-  aws_region = var.aws_region
-  app_image  = var.app_image # Paste the digest URI printed by publish-image.sh.
-}))
+`infra/modules/ec2` creates the EC2-trusted `app-instance-dev` role and instance
+profile, an `app-dev` launch template, and an ASG with min/desired/max all set to
+one. The ASG launches the actual EC2 instance in one of the two private app
+subnets; it does not create an instance per subnet. It attaches instances to the
+ALB target group automatically. Instances have no key pair or public IP, require
+IMDSv2, and use an encrypted 12 GiB gp3 root volume removed on termination.
+The role has SSM core permissions and pull-only access to the app ECR repository.
+
+The default AMI lookup selects the latest official Ubuntu 24.04 LTS amd64 image owned
+by `099720109477`. Set `ami_id` in `terraform.tfvars` to the selected output ID if
+you want to keep subsequent AMI releases from changing your launch template.
+The published image digest is set in `app_image`. New launch-template versions
+trigger an instance refresh. With capacity one and refresh minimum health zero,
+updates can interrupt service. Terraform waits up to 20 minutes for one healthy
+ALB target during creation; the initial boot has a 15-minute health grace period.
+
+After publishing and setting the digest, deploy using a full plan:
+
+```bash
+export AWS_PROFILE=terraform-dev
+terraform -chdir=infra/envs/dev init
+terraform -chdir=infra/envs/dev plan -out=backend.tfplan
+terraform -chdir=infra/envs/dev apply backend.tfplan
+terraform -chdir=infra/envs/dev output -raw app_url
+curl --fail "$(terraform -chdir=infra/envs/dev output -raw health_url)"
 ```
 
-This is a future integration example, not an existing `app_image` variable or
-launch-template resource. The script runs as root on the instance's first boot:
+Open the `app_url` in a browser. If creation times out, inspect the target group's
+health status and the instance's cloud-init logs before retrying. SSM CLI access
+requires the local Session Manager plugin and a valid `terraform-dev` profile:
+
+```bash
+aws ec2 describe-instances --region us-east-1 --profile terraform-dev \
+  --filters 'Name=tag:aws:autoscaling:groupName,Values=app-dev' \
+  'Name=instance-state-name,Values=running' \
+  --query 'Reservations[].Instances[].InstanceId' --output text
+aws ssm start-session --target i-INSTANCE_ID --region us-east-1 --profile terraform-dev
+```
+
+`infra/templates/app-user-data.sh.tftpl` targets Ubuntu 24.04 LTS x86-64 with
+cloud-init and systemd. Canonical's AWS images normally include SSM Agent as a
+Snap. The script starts that existing agent, supports an existing systemd/DEB
+installation, or installs the Snap if neither exists. It avoids running two
+agent installations. The launch template receives the rendered script:
+
+```hcl
+user_data = templatefile("${path.module}/../../templates/app-user-data.sh.tftpl", {
+  aws_region = var.aws_region
+  app_image  = var.app_image # Paste the digest URI printed by publish-image.sh.
+})
+```
+
+The EC2 module base64-encodes this script for the launch template. It runs as root
+on the instance's first boot:
 
 1. Install curl and CA certificates using APT.
-2. Download the regional Debian amd64 SSM Agent package, install it, and enable/start
-   `amazon-ssm-agent` before installing Docker.
-3. Install/enable Docker and the AWS CLI.
+2. Enable/start the existing SSM Agent, or install it through Snap if absent.
+3. Install/enable Docker and install AWS CLI v2 from AWS's x86-64 ZIP if missing.
 4. Obtain an ECR login through the EC2 instance role, pull the digest-pinned image,
    and remove the Docker registry login afterward.
 5. Run `app-dev` on port 8000 with a non-root container user and restart policy.
    Docker starts on host reboot and restarts the existing container. A replacement
    instance must run the same user data again and obtain a fresh ECR login.
 
-The future instance needs an EC2-trusted role and instance profile with
+The instance has an EC2-trusted role and instance profile with
 `AmazonSSMManagedInstanceCore`, ECR authorization-token permission, and pull
-permissions scoped to the repository ARN. Keep IMDSv2 required. APT package
-downloads need NAT, while the S3 gateway endpoint can carry the regional agent
-download. SSM API connectivity currently uses NAT because interface endpoints
-are disabled. SSM requires no inbound SG rule; future app traffic will be allowed
-only from the ALB SG. This step does not create those IAM/EC2/ALB resources.
+permissions scoped to the repository ARN. IMDSv2 is required. APT package
+downloads, the AWS CLI installer, and any Snap installation need NAT.
+SSM API connectivity currently uses NAT because interface endpoints
+are disabled. SSM requires no inbound SG rule; app traffic is allowed only from
+the ALB SG. No database or GitLab runner resources are included yet.
 
 After launch, inspect `/var/log/cloud-init-output.log`,
-`systemctl status amazon-ssm-agent`, and `docker logs app-dev` via SSM. If the agent
+`snap services amazon-ssm-agent`, and `docker logs app-dev` via SSM. If the agent
 installation itself fails, SSM is unavailable; inspect EC2 boot output where
 available and fix the user data before replacing the instance.
 
-AWS references: [Debian SSM installation](https://docs.aws.amazon.com/systems-manager/latest/userguide/agent-install-deb.html)
+AWS references: [Ubuntu SSM installation](https://docs.aws.amazon.com/systems-manager/latest/userguide/agent-install-ubuntu.html)
 and [ECR image publishing](https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-push-ecr-image.html).
+
+The `module.asg` address was renamed to `module.ec2` with a Terraform `moved`
+block so existing module resources retain their state addresses through the
+rename. Run `terraform init` after pulling this change. Switching the AMI still
+creates a new launch-template version and refreshes the instance.
 
 ## Switching from the previous names
 

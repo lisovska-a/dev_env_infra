@@ -1,3 +1,27 @@
+output "alb_dns_name" {
+  value = module.alb.dns_name
+}
+
+output "app_url" {
+  value = "http://${module.alb.dns_name}"
+}
+
+output "health_url" {
+  value = "http://${module.alb.dns_name}/health"
+}
+
+output "asg_name" {
+  value = module.ec2.name
+}
+
+output "backend_ami_id" {
+  value = module.ec2.ami_id
+}
+
+output "app_instance_role_arn" {
+  value = module.ec2.instance_role_arn
+}
+
 output "network" {
   description = "Network IDs and subnet layout for inspection and later workload modules."
   value = {
