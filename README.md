@@ -147,6 +147,155 @@ Destroy the environment before removing the role or bucket. When retiring the la
 remove all state-object versions and delete markers before deleting the bucket.
 Retain the backend while the environment is still managed; don't delete state first.
 
+## Flask app and ECR
+
+`app/` contains a small Flask app: `/` displays a greeting and `/health` returns
+`{"status":"ok"}`. Gunicorn listens on port 8000. The Dockerfile uses two build
+stages and a non-root runtime user. One unittest checks both HTTP endpoints.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r app/requirements.txt
+.venv/bin/python -m unittest discover -s app -p 'test_*.py'
+```
+
+To try the container locally, start Docker Desktop and run:
+
+```bash
+docker build -t app-dev app
+docker run --rm -p 8000:8000 app-dev
+# Open http://localhost:8000 in your browser.
+```
+
+The ECR module declares the private `app-image-dev` repository with AES256
+encryption, immutable tags, and scanning on push. Dev teardown uses
+`force_delete = true`: `terraform destroy` also deletes images in this repository.
+The full dev configuration now also includes the backend ASG and ALB described below.
+
+The repository must exist before publishing. If starting from an empty environment,
+use a one-time targeted plan/apply to create ECR before the backend that needs its
+image. Targeting is only for this initial artifact dependency; use full plans afterward:
+
+```bash
+export AWS_PROFILE=terraform-dev
+terraform -chdir=infra/envs/dev init
+terraform -chdir=infra/envs/dev plan -target=module.ecr -out=ecr.tfplan
+terraform -chdir=infra/envs/dev apply ecr.tfplan
+bash scripts/publish-image.sh
+```
+
+The publish script reads `ecr_repository_url` from Terraform output, derives the
+region from that URL, logs into ECR, and builds/pushes `linux/amd64` for the future
+`t3.micro` (even on an Apple Silicon Mac). Docker Desktop and Buildx must be
+available. It uses your selected AWS profile; no AWS keys are embedded.
+The default tag combines the Git commit and UTC build time. An optional argument
+sets a unique tag explicitly, for example `bash scripts/publish-image.sh v1.0`.
+Commit application changes before publishing if you want the commit in the tag
+to identify the exact source. Immutable tags cannot be reused for another push.
+Scanning on push does not itself reject vulnerable images; CI scan gates come later.
+
+Results are saved under the ignored `.build/` directory:
+
+- `publish-<tag>.log`: build/push output and the final image reference.
+- `image-uri.txt`: the most recently successfully published image reference.
+- `image-uri-<tag>.txt`: a copy for this publication.
+
+The image reference is a Docker URI, not a browser link:
+`432649419320.dkr.ecr.us-east-1.amazonaws.com/app-image-dev@sha256:...`.
+If publishing fails, consult that run's log; an older `image-uri.txt` may remain.
+
+## Backend ASG, ALB, and SSM
+
+`infra/modules/alb` creates a public HTTP ALB in both web subnets, a target group
+on port 8000 with `/health` checks, and an HTTP listener on port 80. The ALB SG
+accepts public HTTP and can connect only to the app SG on port 8000. App ingress
+allows only that ALB SG; port 22 stays closed. HTTPS is a later domain/ACM step.
+
+`infra/modules/ec2` creates the EC2-trusted `app-instance-dev` role and instance
+profile, an `app-dev` launch template, and an ASG with min/desired/max all set to
+one. The ASG launches the actual EC2 instance in one of the two private app
+subnets; it does not create an instance per subnet. It attaches instances to the
+ALB target group automatically. Instances have no key pair or public IP, require
+IMDSv2, and use an encrypted 12 GiB gp3 root volume removed on termination.
+The role has SSM core permissions and pull-only access to the app ECR repository.
+
+The default AMI lookup selects the latest official Ubuntu 24.04 LTS amd64 image owned
+by `099720109477`. Set `ami_id` in `terraform.tfvars` to the selected output ID if
+you want to keep subsequent AMI releases from changing your launch template.
+The published image digest is set in `app_image`. New launch-template versions
+trigger an instance refresh. With capacity one and refresh minimum health zero,
+updates can interrupt service. Terraform waits up to 20 minutes for one healthy
+ALB target during creation; the initial boot has a 15-minute health grace period.
+
+After publishing and setting the digest, deploy using a full plan:
+
+```bash
+export AWS_PROFILE=terraform-dev
+terraform -chdir=infra/envs/dev init
+terraform -chdir=infra/envs/dev plan -out=backend.tfplan
+terraform -chdir=infra/envs/dev apply backend.tfplan
+terraform -chdir=infra/envs/dev output -raw app_url
+curl --fail "$(terraform -chdir=infra/envs/dev output -raw health_url)"
+```
+
+Open the `app_url` in a browser. If creation times out, inspect the target group's
+health status and the instance's cloud-init logs before retrying. SSM CLI access
+requires the local Session Manager plugin and a valid `terraform-dev` profile:
+
+```bash
+aws ec2 describe-instances --region us-east-1 --profile terraform-dev \
+  --filters 'Name=tag:aws:autoscaling:groupName,Values=app-dev' \
+  'Name=instance-state-name,Values=running' \
+  --query 'Reservations[].Instances[].InstanceId' --output text
+aws ssm start-session --target i-INSTANCE_ID --region us-east-1 --profile terraform-dev
+```
+
+`infra/templates/app-user-data.sh.tftpl` targets Ubuntu 24.04 LTS x86-64 with
+cloud-init and systemd. Canonical's AWS images normally include SSM Agent as a
+Snap. The script starts that existing agent, supports an existing systemd/DEB
+installation, or installs the Snap if neither exists. It avoids running two
+agent installations. The launch template receives the rendered script:
+
+```hcl
+user_data = templatefile("${path.module}/../../templates/app-user-data.sh.tftpl", {
+  aws_region = var.aws_region
+  app_image  = var.app_image # Paste the digest URI printed by publish-image.sh.
+})
+```
+
+The EC2 module base64-encodes this script for the launch template. It runs as root
+on the instance's first boot:
+
+1. Install curl and CA certificates using APT.
+2. Enable/start the existing SSM Agent, or install it through Snap if absent.
+3. Install/enable Docker and install AWS CLI v2 from AWS's x86-64 ZIP if missing.
+4. Obtain an ECR login through the EC2 instance role, pull the digest-pinned image,
+   and remove the Docker registry login afterward.
+5. Run `app-dev` on port 8000 with a non-root container user and restart policy.
+   Docker starts on host reboot and restarts the existing container. A replacement
+   instance must run the same user data again and obtain a fresh ECR login.
+
+The instance has an EC2-trusted role and instance profile with
+`AmazonSSMManagedInstanceCore`, ECR authorization-token permission, and pull
+permissions scoped to the repository ARN. IMDSv2 is required. APT package
+downloads, the AWS CLI installer, and any Snap installation need NAT.
+SSM API connectivity currently uses NAT because interface endpoints
+are disabled. SSM requires no inbound SG rule; app traffic is allowed only from
+the ALB SG. No database or GitLab runner resources are included yet.
+
+After launch, inspect `/var/log/cloud-init-output.log`,
+`snap services amazon-ssm-agent`, and `docker logs app-dev` via SSM. If the agent
+installation itself fails, SSM is unavailable; inspect EC2 boot output where
+available and fix the user data before replacing the instance.
+
+AWS references: [Ubuntu SSM installation](https://docs.aws.amazon.com/systems-manager/latest/userguide/agent-install-ubuntu.html)
+and [ECR image publishing](https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-push-ecr-image.html).
+
+The `module.asg` address was renamed to `module.ec2` with a Terraform `moved`
+block so existing module resources retain their state addresses through the
+rename. Run `terraform init` after pulling this change. Switching the AMI still
+creates a new launch-template version and refreshes the instance.
+
 ## Switching from the previous names
 
 S3 buckets cannot be renamed. Create the new state bucket through bootstrap or

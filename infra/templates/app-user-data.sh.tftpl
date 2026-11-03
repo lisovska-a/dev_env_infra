@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euo pipefail
+
+# Launch-template user data: Ubuntu 24.04 LTS x86_64 with cloud-init and systemd.
+# Render using templatefile() with aws_region and app_image (repository@sha256:...).
+# Run as root; AWS credentials come from the instance profile, not this template.
+export DEBIAN_FRONTEND=noninteractive
+export AWS_DEFAULT_REGION="${aws_region}"
+APP_IMAGE="${app_image}"
+
+apt-get update
+apt-get install -y ca-certificates curl
+
+# Official Ubuntu AMIs usually have the Snap agent. Do not install a second copy.
+if command -v snap >/dev/null && snap list amazon-ssm-agent >/dev/null 2>&1; then
+  snap start --enable amazon-ssm-agent
+elif systemctl cat amazon-ssm-agent.service >/dev/null 2>&1; then
+  systemctl enable --now amazon-ssm-agent
+else
+  apt-get install -y snapd
+  systemctl enable --now snapd.socket
+  snap wait system seed.loaded
+  snap install amazon-ssm-agent --classic
+  snap start --enable amazon-ssm-agent
+fi
+
+apt-get install -y docker.io unzip
+systemctl enable --now docker
+
+# Install CLI v2 independently of distro package availability.
+if ! command -v aws >/dev/null; then
+  AWS_CLI_DIR="$(mktemp -d)"
+  curl --fail --show-error --location --retry 5 \
+    https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip \
+    --output "$AWS_CLI_DIR/awscliv2.zip"
+  unzip -q "$AWS_CLI_DIR/awscliv2.zip" -d "$AWS_CLI_DIR"
+  "$AWS_CLI_DIR/aws/install" --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
+  rm -rf "$AWS_CLI_DIR"
+fi
+
+[[ "$APP_IMAGE" == *@sha256:* ]] || { echo "Use an immutable image digest." >&2; exit 1; }
+REGISTRY="$(printf '%s' "$APP_IMAGE" | cut -d/ -f1)"
+aws ecr get-login-password --region "$AWS_DEFAULT_REGION" \
+  | docker login --username AWS --password-stdin "$REGISTRY"
+docker pull "$APP_IMAGE"
+docker logout "$REGISTRY"
+
+if docker container inspect app-dev >/dev/null 2>&1; then
+  docker rm --force app-dev
+fi
+docker run --detach --name app-dev --restart unless-stopped \
+  --publish 8000:8000 \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  --cap-drop ALL --security-opt no-new-privileges=true \
+  --log-opt max-size=10m --log-opt max-file=3 \
+  "$APP_IMAGE"
+
+curl --fail --show-error --retry 10 --retry-connrefused --retry-delay 2 \
+  http://127.0.0.1:8000/health
