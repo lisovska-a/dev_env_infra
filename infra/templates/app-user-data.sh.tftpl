@@ -2,11 +2,11 @@
 set -euo pipefail
 
 # Launch-template user data: Ubuntu 24.04 LTS x86_64 with cloud-init and systemd.
-# Render using templatefile() with aws_region and app_image (repository@sha256:...).
+# Render using templatefile() with aws_region and repository_url.
 # Run as root; AWS credentials come from the instance profile, not this template.
 export DEBIAN_FRONTEND=noninteractive
 export AWS_DEFAULT_REGION="${aws_region}"
-APP_IMAGE="${app_image}"
+APP_IMAGE="${repository_url}:latest"
 
 apt-get update
 apt-get install -y ca-certificates curl
@@ -38,7 +38,6 @@ if ! command -v aws >/dev/null; then
   rm -rf "$AWS_CLI_DIR"
 fi
 
-[[ "$APP_IMAGE" == *@sha256:* ]] || { echo "Use an immutable image digest." >&2; exit 1; }
 REGISTRY="$(printf '%s' "$APP_IMAGE" | cut -d/ -f1)"
 aws ecr get-login-password --region "$AWS_DEFAULT_REGION" \
   | docker login --username AWS --password-stdin "$REGISTRY"

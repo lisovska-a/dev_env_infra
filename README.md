@@ -4,6 +4,9 @@ Bootstrap and remote Terraform backend for the dev environment.
 
 ## Bootstrap
 
+
+commands for firtst start after bootstrap
+
 The script creates the `terraform-state-dev-432649419320` S3 bucket and `terraform-deploy-dev` in
 account `432649419320`.
 
@@ -168,7 +171,7 @@ docker run --rm -p 8000:8000 app-dev
 ```
 
 The ECR module declares the private `app-image-dev` repository with AES256
-encryption, immutable tags, and scanning on push. Dev teardown uses
+encryption, immutable build tags, a mutable `latest` tag, and scanning on push. Dev teardown uses
 `force_delete = true`: `terraform destroy` also deletes images in this repository.
 The full dev configuration now also includes the backend ASG and ALB described below.
 
@@ -191,7 +194,8 @@ available. It uses your selected AWS profile; no AWS keys are embedded.
 The default tag combines the Git commit and UTC build time. An optional argument
 sets a unique tag explicitly, for example `bash scripts/publish-image.sh v1.0`.
 Commit application changes before publishing if you want the commit in the tag
-to identify the exact source. Immutable tags cannot be reused for another push.
+to identify the exact source. Each publication also updates `latest`; unique build
+tags remain immutable and cannot be reused for another push.
 Scanning on push does not itself reject vulnerable images; CI scan gates come later.
 
 Results are saved under the ignored `.build/` directory:
@@ -201,7 +205,8 @@ Results are saved under the ignored `.build/` directory:
 - `image-uri-<tag>.txt`: a copy for this publication.
 
 The image reference is a Docker URI, not a browser link:
-`432649419320.dkr.ecr.us-east-1.amazonaws.com/app-image-dev@sha256:...`.
+`432649419320.dkr.ecr.us-east-1.amazonaws.com/app-image-dev:latest`.
+The digest is printed in the log for reference; no image URI needs copying into Terraform.
 If publishing fails, consult that run's log; an older `image-uri.txt` may remain.
 
 ## Backend ASG, ALB, and SSM
@@ -222,12 +227,13 @@ The role has SSM core permissions and pull-only access to the app ECR repository
 The default AMI lookup selects the latest official Ubuntu 24.04 LTS amd64 image owned
 by `099720109477`. Set `ami_id` in `terraform.tfvars` to the selected output ID if
 you want to keep subsequent AMI releases from changing your launch template.
-The published image digest is set in `app_image`. New launch-template versions
-trigger an instance refresh. With capacity one and refresh minimum health zero,
+Only `repository_name` is configured in `terraform.tfvars`. Terraform passes the
+repository URL to user data, which pulls `:latest` on first boot. New launch-template
+versions trigger an instance refresh. With capacity one and refresh minimum health zero,
 updates can interrupt service. Terraform waits up to 20 minutes for one healthy
 ALB target during creation; the initial boot has a 15-minute health grace period.
 
-After publishing and setting the digest, deploy using a full plan:
+After publishing, deploy using a full plan:
 
 ```bash
 export AWS_PROFILE=terraform-dev
@@ -237,6 +243,22 @@ terraform -chdir=infra/envs/dev apply backend.tfplan
 terraform -chdir=infra/envs/dev output -raw app_url
 curl --fail "$(terraform -chdir=infra/envs/dev output -raw health_url)"
 ```
+
+Publishing a new `latest` image does not change Terraform configuration or restart
+existing containers. Ordinary host reboots restart the existing container without
+pulling a new image. To deploy a newly published image to an existing ASG, request
+an instance refresh after the push:
+
+```bash
+aws autoscaling start-instance-refresh --auto-scaling-group-name app-dev \
+  --profile terraform-dev --region us-east-1 \
+  --preferences '{"MinHealthyPercentage":0,"MaxHealthyPercentage":100,"InstanceWarmup":180}'
+```
+
+With one instance this interrupts service during replacement. `latest` is a tag,
+not an automatic search for the most recently pushed image: our publish script
+updates that tag explicitly. The ECR-only apply and image publication must happen
+before the first full apply; changing the tag does not remove this boot prerequisite.
 
 Open the `app_url` in a browser. If creation times out, inspect the target group's
 health status and the instance's cloud-init logs before retrying. SSM CLI access
@@ -258,8 +280,8 @@ agent installations. The launch template receives the rendered script:
 
 ```hcl
 user_data = templatefile("${path.module}/../../templates/app-user-data.sh.tftpl", {
-  aws_region = var.aws_region
-  app_image  = var.app_image # Paste the digest URI printed by publish-image.sh.
+  aws_region     = var.aws_region
+  repository_url = module.ecr.repository_url
 })
 ```
 
@@ -269,7 +291,7 @@ on the instance's first boot:
 1. Install curl and CA certificates using APT.
 2. Enable/start the existing SSM Agent, or install it through Snap if absent.
 3. Install/enable Docker and install AWS CLI v2 from AWS's x86-64 ZIP if missing.
-4. Obtain an ECR login through the EC2 instance role, pull the digest-pinned image,
+4. Obtain an ECR login through the EC2 instance role, pull the image tagged `latest`,
    and remove the Docker registry login afterward.
 5. Run `app-dev` on port 8000 with a non-root container user and restart policy.
    Docker starts on host reboot and restarts the existing container. A replacement
@@ -296,6 +318,62 @@ block so existing module resources retain their state addresses through the
 rename. Run `terraform init` after pulling this change. Switching the AMI still
 creates a new launch-template version and refreshes the instance.
 
+## PostgreSQL, standby, and managed password
+
+`infra/modules/db` declares `postgres-dev`, a PostgreSQL 17 RDS DB instance with
+`db.t3.micro`, 20 GiB of encrypted gp3 storage, and seven days of automated backup
+retention. These settings are in the dev `terraform.tfvars` file. `db_multi_az = true`
+provisions a synchronous standby in another AZ; this is one Multi-AZ DB instance
+deployment, not two separately managed Terraform DB resources. The standby is
+for failover and does not provide a separate read endpoint. Multi-AZ provisions
+and bills primary and standby resources; it is not a single-instance-cost setup.
+
+The DB subnet group contains only `db-a` and `db-b`, whose route table has no
+internet default route. `publicly_accessible = false`; the DB SG accepts TCP
+5432 only from `app-dev`, not from a VPC CIDR or the internet. The existing app
+egress rule allows that connection. The Flask application is still the same
+database-free greeting; this step does not add schema creation or app DB calls.
+
+`manage_master_user_password = true` tells RDS to generate and rotate the master
+password in **AWS Secrets Manager**. Systems Manager Session Manager provides
+shell access; Systems Manager Parameter Store is a different secret/configuration
+store. RDS's managed-password integration uses Secrets Manager. There is no
+separate password resource or Parameter Store copy to keep synchronized.
+
+Terraform reads only the secret ARN, not its value. The deployment and instance
+roles are not given `GetSecretValue` access by this step. When connecting the app,
+create a restricted database user instead of using the master account for normal
+requests, and grant runtime access to its own credential. The master password is
+not inserted into user data, container configuration, tfvars, or Terraform outputs.
+
+The `database` output includes host, port, database name, DB SG ID, and the
+RDS-managed secret ARN. Review the new database in a normal plan before applying:
+
+```bash
+export AWS_PROFILE=terraform-dev
+terraform -chdir=infra/envs/dev init
+terraform -chdir=infra/envs/dev plan -out=database.tfplan
+terraform -chdir=infra/envs/dev apply database.tfplan
+terraform -chdir=infra/envs/dev output database
+```
+
+Automated backups use RDS-managed storage. They cannot be redirected to our own
+S3 bucket. This environment uses native RDS backups only, with no additional S3
+bucket or export jobs. Native snapshots can restore an RDS instance; snapshot
+exports to a customer bucket would instead contain Parquet data for analysis.
+
+For dev teardown, `db_skip_final_snapshot = true` and automated backups are deleted
+with the DB. While the DB exists, seven-day backups remain enabled. To preserve a
+final native snapshot instead, set `db_skip_final_snapshot = false` and supply a
+unique `db_final_snapshot_identifier` ending in `-dev`. Retained snapshots need
+explicit cleanup afterward and continue to incur storage charges. Deleting the
+DB also deletes its RDS-managed secret. Retaining native snapshots does not save
+the password into Terraform state.
+
+AWS references: [Multi-AZ standby](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZSingleStandby.html),
+[RDS-managed passwords](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html),
+and [snapshot exports](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ExportSnapshot.html).
+
 ## Switching from the previous names
 
 S3 buckets cannot be renamed. Create the new state bucket through bootstrap or
@@ -305,3 +383,74 @@ contains managed resource state, retain it and migrate using `terraform init
 perform automatic state migration. If it was only initialized and has no resource
 state, reinitialize with `-reconfigure` and the new settings. Update your role
 profile to the new ARN. Remove old resources only after checking the new setup.
+
+## GitHub Actions worker and artifact storage
+
+`infra/modules/github_runner` is separate from the application module: it has no
+ALB target group, no inbound ports, and its own IAM role and security group.
+It launches one Ubuntu 24.04 x86_64 `t3.micro` through an ASG (min/desired/max 1),
+with an encrypted 30 GiB disk, IMDSv2, Docker, AWS CLI and SSM Agent. User data
+installs the latest official Actions runner, verifies the archive SHA-256 against
+GitHub release metadata, registers it, and starts its systemd service as `runner`.
+No custom AMI build is needed. Check `/var/log/cloud-init-output.log` through SSM
+if installation fails. ASG EC2 health does **not** check GitHub registration;
+Terraform apply succeeding does not prove the runner is online.
+
+The existing private `app-image-dev` ECR repository is reused. The new storage
+module creates `artifacts-dev-432649419320` and `access-logs-dev-432649419320`,
+with public access blocked, TLS required, SSE-S3 encryption, and artifact
+versioning. S3 server access logs from the artifact bucket go to the separate log
+bucket; this does not enable ALB access logging. Log delivery is best effort.
+The worker can read/write/delete artifacts and pull/push ECR images; it cannot
+access Terraform state, DB credentials, or the log bucket through its role.
+
+Before enabling the worker:
+
+1. In GitHub settings, create an expiring **fine-grained personal access token**
+   restricted to `lisovska-a/dev_env_infra`, with repository **Administration:
+   Read and write**. Your GitHub identity must administer this repository.
+2. In AWS Systems Manager → Parameter Store (region `us-east-1`), use an
+   authorized administrator to create `/dev/github/runner-token` as
+   **SecureString**, using the default `aws/ssm` key. Store the GitHub token as its
+   value. Do not paste it into Terraform, user data, terminal commands, or Git.
+   Terraform intentionally does not create/read this secret parameter.
+3. Set `enable_github_runner = true` in `infra/envs/dev/terraform.tfvars`. Review
+   `github_repository` and `github_token_parameter_name` there.
+4. Run normal init/plan/apply with `AWS_PROFILE=terraform-dev` and check GitHub →
+   repository Settings → Actions → Runners for `github-runner-dev` to be **Idle**.
+
+At each launch, the instance fetches that SecureString with its temporary AWS
+instance-role credentials, then requests a fresh GitHub runner registration token.
+Registration tokens expire after one hour; the stored PAT lets replacements mint
+new ones. The registration token is passed through the configuration process's
+environment, not embedded in user data or a command argument. The runner then
+uses its own GitHub-generated credentials. A fixed runner name and `--replace`
+replace the previous registration when the ASG replaces its single instance.
+A GitHub App would be a suitable later improvement to replace the PAT.
+
+When rebuilding the ASG, rotate the stored PAT first (create replacement in
+GitHub, overwrite the SecureString, revoke the old PAT). Terraform does not rotate
+GitHub credentials. An expired/revoked PAT prevents new instances registering;
+updating the parameter does not automatically rerun cloud-init. Replace a failed
+instance after fixing it. Destroy leaves an offline GitHub registration and the
+manually-created parameter; remove these manually when finished.
+
+Use `runs-on: [self-hosted, Linux, X64, dev]` in a trusted workflow. Host shell
+steps can build Docker images, authenticate using `aws ecr get-login-password`,
+and upload artifacts with `aws s3 cp`; no AWS access keys or OIDC role assumption
+are needed on this host. Use unique ECR build tags and update the mutable `latest`
+tag to select the image for new application instances. Container jobs do not automatically inherit host IMDS credentials
+(the hop limit is 1). `t3.micro` is suitable only for small builds.
+
+Only run trusted code: Docker-group membership gives host-level access, and jobs
+can use the worker's AWS permissions and read its registration PAT from SSM.
+Do not route untrusted fork PRs to this persistent privileged worker. There is no
+workflow added automatically in this step.
+
+Both new buckets use `force_destroy = true`: `terraform destroy` permanently
+removes artifacts, versions, and logs. Objects have no automatic expiration;
+clean up old artifacts/logs to control storage use. Set `enable_github_runner =
+false` to remove only the worker while keeping storage and the application.
+
+References: [GitHub runner registration API](https://docs.github.com/en/rest/actions/self-hosted-runners),
+[S3 server access logging](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-server-access-logging.html).
