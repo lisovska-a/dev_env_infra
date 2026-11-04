@@ -36,16 +36,20 @@ echo "Publishing $REPOSITORY_URL:$TAG for linux/amd64"
 aws --profile "$PROFILE" --region "$REGION" sts get-caller-identity
 aws --profile "$PROFILE" --region "$REGION" ecr get-login-password \
   | docker login --username AWS --password-stdin "$REGISTRY"
+IMAGE_TAGS=(--tag "$REPOSITORY_URL:latest")
+if [[ "$TAG" != "latest" ]]; then
+  IMAGE_TAGS+=(--tag "$REPOSITORY_URL:$TAG")
+fi
 docker buildx build --platform linux/amd64 --provenance=false --progress plain \
   --label "org.opencontainers.image.revision=$COMMIT" \
-  --tag "$REPOSITORY_URL:$TAG" --push "$ROOT_DIR/app"
+  "${IMAGE_TAGS[@]}" --push "$ROOT_DIR/app"
 
 DIGEST="$(aws --profile "$PROFILE" --region "$REGION" ecr describe-images \
   --repository-name "$REPOSITORY_NAME" --image-ids "imageTag=$TAG" \
   --query 'imageDetails[0].imageDigest' --output text)"
 [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "Invalid image digest: $DIGEST" >&2; exit 1; }
-IMAGE_URI="$REPOSITORY_URL@$DIGEST"
+IMAGE_URI="$REPOSITORY_URL:latest"
 printf '%s\n' "$IMAGE_URI" > "$ROOT_DIR/.build/image-uri.txt"
 printf '%s\n' "$IMAGE_URI" > "$ROOT_DIR/.build/image-uri-$TAG.txt"
-printf '\nPublish succeeded.\nTag: %s\nImage URI for user data: %s\nSaved URI: %s\nLog: %s\n' \
-  "$TAG" "$IMAGE_URI" "$ROOT_DIR/.build/image-uri.txt" "$LOG_FILE"
+printf '\nPublish succeeded.\nBuild tag: %s\nDeployment image: %s\nPublished digest: %s\nSaved URI: %s\nLog: %s\n' \
+  "$TAG" "$IMAGE_URI" "$DIGEST" "$ROOT_DIR/.build/image-uri.txt" "$LOG_FILE"

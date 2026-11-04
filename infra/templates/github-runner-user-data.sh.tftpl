@@ -1,0 +1,43 @@
+#!/bin/bash
+set -euo pipefail
+# Ubuntu 24.04 x86_64. Contains parameter name only, never the GitHub token.
+export DEBIAN_FRONTEND=noninteractive
+export AWS_DEFAULT_REGION="${aws_region}"
+export GITHUB_REPOSITORY="${github_repository}"
+export TOKEN_PARAMETER_NAME="${token_parameter_name}"
+
+apt-get update
+apt-get install -y ca-certificates curl unzip python3 docker.io git libicu74
+if command -v snap >/dev/null && snap list amazon-ssm-agent >/dev/null 2>&1; then
+  snap start --enable amazon-ssm-agent
+elif systemctl cat amazon-ssm-agent.service >/dev/null 2>&1; then
+  systemctl enable --now amazon-ssm-agent
+else
+  # Install the official regional Debian package if the AMI has no agent.
+  curl --fail --show-error --location --retry 5 \
+    "https://s3.${aws_region}.amazonaws.com/amazon-ssm-${aws_region}/latest/debian_amd64/amazon-ssm-agent.deb" \
+    --output /tmp/amazon-ssm-agent.deb
+  dpkg -i /tmp/amazon-ssm-agent.deb
+  rm /tmp/amazon-ssm-agent.deb
+  systemctl enable --now amazon-ssm-agent
+fi
+systemctl enable --now docker
+if ! command -v aws >/dev/null; then
+  cli_dir="$(mktemp -d)"
+  curl --fail --show-error --location --retry 5 \
+    https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o "$cli_dir/aws.zip"
+  unzip -q "$cli_dir/aws.zip" -d "$cli_dir"
+  "$cli_dir/aws/install"
+  rm -rf "$cli_dir"
+fi
+id runner >/dev/null 2>&1 || useradd --create-home --shell /bin/bash runner
+usermod -aG docker runner
+install -d -o runner -g runner /opt/actions-runner
+cat > /usr/local/sbin/register-github-runner.py <<'PYTHON'
+${registration_script}
+PYTHON
+chmod 700 /usr/local/sbin/register-github-runner.py
+python3 /usr/local/sbin/register-github-runner.py
+cd /opt/actions-runner
+./svc.sh install runner
+./svc.sh start

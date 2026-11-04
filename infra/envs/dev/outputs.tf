@@ -1,3 +1,15 @@
+output "database" {
+  description = "Private PostgreSQL connection metadata and the managed secret ARN; no password."
+  value = {
+    endpoint          = module.db.endpoint
+    address           = module.db.address
+    port              = module.db.port
+    db_name           = module.db.db_name
+    master_secret_arn = module.db.master_secret_arn
+    security_group_id = module.db.security_group_id
+  }
+}
+
 output "alb_dns_name" {
   value = module.alb.dns_name
 }
@@ -43,4 +55,18 @@ output "ecr_repository_url" {
 output "ecr_repository_arn" {
   description = "Scope the future instance role's ECR pull permissions to this ARN."
   value       = module.ecr.repository_arn
+}
+
+output "artifacts_bucket_name" {
+  value = module.storage.artifacts_bucket_name
+}
+output "access_logs_bucket_name" {
+  value = module.storage.access_logs_bucket_name
+}
+output "github_runner" {
+  value = var.enable_github_runner ? {
+    asg_name          = module.github_runner[0].asg_name
+    instance_role_arn = module.github_runner[0].instance_role_arn
+    ami_id            = module.github_runner[0].ami_id
+  } : null
 }
