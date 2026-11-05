@@ -454,3 +454,19 @@ false` to remove only the worker while keeping storage and the application.
 
 References: [GitHub runner registration API](https://docs.github.com/en/rest/actions/self-hosted-runners),
 [S3 server access logging](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-server-access-logging.html).
+
+## Terraform GitHub Actions workflow
+
+`.github/workflows/terraform.yml` validates Terraform, creates read-only PR plans,
+and applies `main` on the private runner after approval through the protected
+`dev` environment. AWS authentication uses OIDC, with separate plan/apply roles.
+Before enabling it, follow the manual IAM and environment setup in the
+[complete workflow walkthrough](docs/terraform-workflow.md). That guide explains
+each job, command, permission, artifact, and the remaining application-CI work.
+The workflow does not build or publish images; publish `latest` before the first
+application deployment. Local commands above remain for bootstrap and recovery.
+
+The OIDC provider and both CI IAM roles are created manually in AWS IAM, outside
+Terraform. Follow [manual IAM setup](docs/manual-oidc/README.md); the exact trust
+and permission JSON files are provided there. The workload workflow uses the
+same role ARNs and manages only `infra/envs/dev`.

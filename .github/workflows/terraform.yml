@@ -1,0 +1,157 @@
+name: Terraform dev
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: infra/envs/dev
+
+# Never cancel an apply halfway through when another commit arrives.
+concurrency:
+  group: terraform-dev-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: '1.15.8'
+  TF_IN_AUTOMATION: 'true'
+  TF_INPUT: 'false'
+  AWS_REGION: us-east-1
+  # Require OIDC credentials; do not fall back to the runner's instance role.
+  AWS_EC2_METADATA_DISABLED: 'true'
+
+jobs:
+  validate:
+    name: Format and validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Terraform format check
+        run: terraform fmt -check -recursive ../..
+      - name: Terraform init (without backend)
+        run: terraform init -backend=false -lockfile=readonly
+      - name: Terraform validate
+        run: terraform validate
+
+  plan:
+    name: Read-only plan
+    needs: validate
+    # Forks receive validation only. AWS state is available only to trusted contributors.
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.head_ref, 'feature/')) ||
+      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Assume read-only AWS role using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::432649419320:role/terraform-plan-dev
+          role-session-name: github-plan-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: '432649419320'
+          audience: sts.amazonaws.com
+          unset-current-credentials: true
+      - name: Terraform init
+        run: |
+          terraform init -lockfile=readonly \
+            -backend-config=bucket=terraform-state-dev-432649419320 \
+            -backend-config=key=dev/terraform.tfstate \
+            -backend-config=region=us-east-1 \
+            -backend-config=use_lockfile=true
+      - name: Plan without writing a state lock
+        run: terraform plan -lock=false -no-color | tee terraform-plan.txt
+      - name: Attach the readable plan to this workflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: infra/envs/dev/terraform-plan.txt
+          retention-days: 3
+          if-no-files-found: error
+
+  apply:
+    name: Approved dev apply
+    needs: plan
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, dev]
+    timeout-minutes: 90
+    # Configure required reviewers AND main-only deployment branches in GitHub.
+    environment:
+      name: dev
+      url: ${{ steps.urls.outputs.app_url }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Assume deployment role using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::432649419320:role/terraform-ci-apply-dev
+          role-session-name: github-apply-${{ github.run_id }}
+          role-duration-seconds: 7200
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: '432649419320'
+          audience: sts.amazonaws.com
+          unset-current-credentials: true
+      - name: Clear cached backend configuration
+        run: rm -rf .terraform
+      - name: Terraform init
+        run: |
+          terraform init -lockfile=readonly \
+            -backend-config=bucket=terraform-state-dev-432649419320 \
+            -backend-config=key=dev/terraform.tfstate \
+            -backend-config=region=us-east-1 \
+            -backend-config=use_lockfile=true
+      - name: Terraform plan
+        run: terraform plan -lock-timeout=5m -out=deploy.tfplan
+      - name: Terraform apply
+        run: terraform apply -lock-timeout=5m deploy.tfplan
+      - name: Publish application URL
+        id: urls
+        run: |
+          app_url=$(terraform output -raw app_url)
+          printf 'app_url=%s\n' "$app_url" >> "$GITHUB_OUTPUT"
+          printf '### Dev application\n%s\n' "$app_url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check application health
+        run: |
+          health_url=$(terraform output -raw health_url)
+          curl --fail --show-error --retry 12 --retry-all-errors --retry-delay 5 "$health_url"
+      - name: Remove local plans and cached state on the persistent runner
+        if: always()
+        run: |
+          rm -f deploy.tfplan terraform-plan.txt
+          rm -rf .terraform
