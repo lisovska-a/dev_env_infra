@@ -6,6 +6,20 @@ export AWS_DEFAULT_REGION="${aws_region}"
 export GITHUB_REPOSITORY="${github_repository}"
 export TOKEN_PARAMETER_NAME="${token_parameter_name}"
 
+# Give the 1 GiB worker disk-backed memory for Terraform providers and small builds.
+# The root EBS volume is encrypted. Keep this idempotent across bootstrap retries.
+if ! swapon --show=NAME --noheadings | grep -Fxq /swapfile; then
+  if [[ ! -e /swapfile ]]; then
+    fallocate -l 2G /swapfile
+    chmod 600 /swapfile
+    mkswap /swapfile
+  fi
+  swapon /swapfile
+fi
+if ! grep -qE '^/swapfile[[:space:]]' /etc/fstab; then
+  printf '/swapfile none swap sw 0 0\n' >> /etc/fstab
+fi
+
 apt-get update
 apt-get install -y ca-certificates curl unzip python3 docker.io git libicu74
 if command -v snap >/dev/null && snap list amazon-ssm-agent >/dev/null 2>&1; then

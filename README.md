@@ -470,3 +470,11 @@ The OIDC provider and both CI IAM roles are created manually in AWS IAM, outside
 Terraform. Follow [manual IAM setup](docs/manual-oidc/README.md); the exact trust
 and permission JSON files are provided there. The workload workflow uses the
 same role ARNs and manages only `infra/envs/dev`.
+
+The `t3.micro` GitHub worker enables a persistent 2 GiB swap file on its encrypted
+root disk. Terraform CI uses `-parallelism=2` to reduce peak memory pressure.
+Swap helps small jobs finish but is slower than RAM; it is not capacity for large
+Docker builds. Runner launch-template updates do not automatically refresh its
+ASG, because that could terminate the worker executing Terraform. After jobs finish,
+refresh `github-runner-dev` from your local terminal when runner replacement is
+needed. The app ASG continues to use automatic instance refresh.

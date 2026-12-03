@@ -87,7 +87,7 @@ jobs:
             -backend-config=region=us-east-1 \
             -backend-config=use_lockfile=true
       - name: Plan without writing a state lock
-        run: terraform plan -lock=false -no-color | tee terraform-plan.txt
+        run: terraform plan -parallelism=2 -lock=false -no-color | tee terraform-plan.txt
       - name: Attach the readable plan to this workflow run
         uses: actions/upload-artifact@v4
         with:
@@ -137,9 +137,9 @@ jobs:
             -backend-config=region=us-east-1 \
             -backend-config=use_lockfile=true
       - name: Terraform plan
-        run: terraform plan -lock-timeout=5m -out=deploy.tfplan
+        run: terraform plan -parallelism=2 -lock-timeout=5m -out=deploy.tfplan
       - name: Terraform apply
-        run: terraform apply -lock-timeout=5m deploy.tfplan
+        run: terraform apply -parallelism=2 -lock-timeout=5m deploy.tfplan
       - name: Publish application URL
         id: urls
         run: |

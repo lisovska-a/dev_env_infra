@@ -66,14 +66,8 @@ resource "aws_autoscaling_group" "runner" {
     id      = aws_launch_template.runner.id
     version = aws_launch_template.runner.latest_version
   }
-  instance_refresh {
-    strategy = "Rolling"
-    preferences {
-      min_healthy_percentage = 0
-      max_healthy_percentage = 100
-      instance_warmup        = 300
-    }
-  }
+  # Do not replace the worker running this apply. New instances use the latest
+  # template; refresh the runner explicitly from outside CI after a job finishes.
   tag {
     key                 = "Name"
     value               = "github-runner-dev"
