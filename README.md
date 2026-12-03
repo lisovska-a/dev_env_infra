@@ -498,3 +498,15 @@ The approved main workflow now deploys the promoted image by digest through SSM.
 Attach `docs/manual-oidc/app-deploy-permissions.json` to `terraform-ci-apply-dev`
 as the inline policy `app-deploy-dev` before running it. See the workflow guide
 for the command and rollback behavior.
+
+### Separate app and infrastructure pipelines
+
+`.github/workflows/terraform.yml` runs only for infrastructure changes (or a
+manual dispatch): validate → plan → approved apply. `.github/workflows/app.yml`
+runs for app/deployment-script changes: test → audit → build → scan → approved
+ECR promotion → SSM deployment → ALB health check. The app workflow discovers
+ECR and ALB through AWS APIs and never initializes Terraform or reads its state.
+Infrastructure, the runner, and the initial app image must already exist.
+Both deployment jobs share a concurrency group so they do not mutate dev at the
+same time. The app job currently reuses the existing OIDC deployment role; its
+permissions have not been reduced to an app-only role yet.

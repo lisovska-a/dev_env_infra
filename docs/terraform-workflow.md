@@ -299,3 +299,21 @@ remote command may still be running. Successful commands are also linked by ID
 in the job summary. Local tests exercise successful replacement and restoration
 of the previous container after either startup failure or health-check failure,
 using simulated host commands rather than changing AWS resources.
+
+## Workflow separation
+
+The implementation now uses two independent workflows. The preceding combined
+flow describes the earlier implementation; use this split for current operation:
+
+- `terraform.yml`: infrastructure paths only, validate → read-only plan → approved
+  Terraform plan/apply. No application build, promotion, or SSM deployment.
+- `app.yml`: application and deployment script paths only, tests/audit → build →
+  image scan → approved promotion/SSM deployment/ALB health. No Terraform commands
+  or state-bucket access. Resource names are configured in its workflow env.
+
+Both support manual dispatch from main. A change touching both sets of paths
+triggers both workflows; their mutation jobs are serialized by the shared
+`aws-dev-deployment` concurrency group, but no execution order is guaranteed.
+For first provisioning, run infrastructure bootstrap before app delivery.
+The app job currently reuses the existing deployment role and `dev` environment;
+a separate app-only IAM role can narrow AWS permissions later.

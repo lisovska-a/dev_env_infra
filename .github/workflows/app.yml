@@ -1,0 +1,262 @@
+name: App dev
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "scripts/promote-image.py"
+      - "scripts/deploy-app.*"
+      - "scripts/tests/**"
+      - ".github/workflows/app.yml"
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "scripts/promote-image.py"
+      - "scripts/deploy-app.*"
+      - "scripts/tests/**"
+      - ".github/workflows/app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: .
+
+concurrency:
+  group: app-dev-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  AWS_EC2_METADATA_DISABLED: 'true'
+  ECR_REPOSITORY_NAME: app-image-dev
+  APP_ASG_NAME: app-dev
+  ALB_NAME: alb-dev
+
+jobs:
+  test:
+    name: App tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: app/requirements.txt
+      - name: Install app dependencies
+        run: python -m pip install -r app/requirements.txt
+      - name: Run tests
+        run: |
+          python -m unittest discover -s app -p 'test_*.py' -v
+          python -m unittest discover -s scripts/tests -p 'test_*.py' -v
+
+  dependency_audit:
+    name: Python dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: app/requirements.txt
+      - name: Install auditor
+        run: python -m pip install pip-audit==2.10.1
+      - name: Fail on vulnerable Python dependencies
+        run: |
+          mkdir -p .build
+          python -m pip_audit -r app/requirements.txt --strict --format=json --output .build/pip-audit.json
+      - name: Upload dependency report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pip-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/pip-audit.json
+          retention-days: 3
+
+  build:
+    name: Build app image
+    needs: [test, dependency_audit]
+    # Never execute fork code on the persistent privileged EC2 worker.
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.head_ref, 'feature/')) ||
+      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+    runs-on: [self-hosted, Linux, X64, dev]
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: .
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      BUILDX_NO_DEFAULT_ATTESTATIONS: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Build once for the EC2 architecture
+        run: |
+          image="app-dev:${SOURCE_SHA:0:12}"
+          mkdir -p .build
+          docker build --pull --platform linux/amd64 \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --tag "$image" app
+          docker save --output .build/app-image.tar "$image"
+          image_id=$(docker image inspect --format '{{.Id}}' "$image")
+          archive_sha256=$(sha256sum .build/app-image.tar | cut -d' ' -f1)
+          printf '{"commit":"%s","image":"%s","image_id":"%s","archive_sha256":"%s"}\n' \
+            "$SOURCE_SHA" "$image" "$image_id" "$archive_sha256" > .build/image.json
+      - name: Save image and build metadata for downstream jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .build/app-image.tar
+            .build/image.json
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - name: Clean up worker image and exported files
+        if: always()
+        run: |
+          docker image rm "app-dev:${SOURCE_SHA:0:12}" >/dev/null 2>&1 || true
+          rm -f .build/app-image.tar .build/image.json
+
+  image_scan:
+    name: Container vulnerability scan
+    needs: build
+    defaults:
+      run:
+        shell: bash
+        working-directory: .
+    # Scan away from the 1 GiB worker to avoid another memory failure.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build
+      - name: Fail on HIGH or CRITICAL image vulnerabilities
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          version: v0.77.0
+          input: .build/app-image.tar
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: false
+          format: json
+          output: trivy-report.json
+          timeout: 10m
+          cache: false
+      - name: Upload container scan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-${{ github.run_id }}-${{ github.run_attempt }}
+          path: trivy-report.json
+          retention-days: 3
+
+  deploy:
+    name: Approved app deployment
+    needs: [build, image_scan]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, dev]
+    timeout-minutes: 60
+    concurrency:
+      group: aws-dev-deployment
+      cancel-in-progress: false
+    environment:
+      name: dev
+      url: ${{ steps.urls.outputs.app_url }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Assume deployment role using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::432649419320:role/terraform-ci-apply-dev
+          role-session-name: github-app-${{ github.run_id }}
+          role-duration-seconds: 7200
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: '432649419320'
+          audience: sts.amazonaws.com
+          unset-current-credentials: true
+      - name: Download the scanned image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: app-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/app-image
+      - name: Promote scanned image to ECR without rebuilding
+        working-directory: .
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          repository_url=$(aws ecr describe-repositories --repository-names "$ECR_REPOSITORY_NAME" \
+            --query 'repositories[0].repositoryUri' --output text)
+          python3 scripts/promote-image.py "$RUNNER_TEMP/app-image" "$repository_url"
+      - name: Save published image metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/app-image/promotion.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Deploy promoted image through SSM
+        working-directory: .
+        run: |
+          python3 scripts/deploy-app.py "$RUNNER_TEMP/app-image/promotion.json" "$APP_ASG_NAME"
+      - name: Save SSM deployment result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-deployment-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/app-image/deployment.json
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: Publish application URL
+        id: urls
+        run: |
+          dns_name=$(aws elbv2 describe-load-balancers --names "$ALB_NAME" \
+            --query 'LoadBalancers[0].DNSName' --output text)
+          app_url="http://$dns_name"
+          printf 'app_url=%s\n' "$app_url" >> "$GITHUB_OUTPUT"
+          printf '### Dev application\n%s\n' "$app_url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check application health
+        run: |
+          health_url="${{ steps.urls.outputs.app_url }}/health"
+          curl --fail --show-error --retry 12 --retry-all-errors --retry-delay 5 "$health_url"
+      - name: Remove downloaded app artifact
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/app-image"
