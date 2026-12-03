@@ -16,6 +16,14 @@ def image_for(tag):
     images = aws('ecr', 'batch-get-image', '--repository-name', REPOSITORY,
                  '--image-ids', f'imageTag={tag}').get('images', [])
     if len(images) != 1:
+        if tag.startswith('deployed-'):
+            raise ValueError(
+                f'{tag.removeprefix("deployed-")} is not marked as known-good. '
+                'Rollback requires a deployed-v1.N ECR tag created after the '
+                'app deployment, migration, and health checks succeed. '
+                'Wait for the app workflow to finish and select a marked version; '
+                'older releases are not marked automatically. No deployment was changed.'
+            )
         raise ValueError(f'Release tag not found: {tag}')
     return images[0]
 
@@ -89,4 +97,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except ValueError as error:
+        sys.exit(str(error))

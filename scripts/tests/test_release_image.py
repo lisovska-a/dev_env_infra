@@ -11,6 +11,11 @@ spec.loader.exec_module(release)
 
 
 class RollbackTest(unittest.TestCase):
+    def test_missing_marker_explains_release_eligibility(self):
+        with patch.object(release, 'aws', return_value={'images': []}):
+            with self.assertRaisesRegex(ValueError, 'migration, and health checks succeed'):
+                release.image_for('deployed-v1.1')
+
     def test_latest_moves_only_after_deploy_and_health(self):
         target = {'imageId': {'imageDigest': 'sha256:good'}, 'imageManifest': '{}'}
         current = {'imageId': {'imageDigest': 'sha256:current'}, 'imageManifest': '{}'}

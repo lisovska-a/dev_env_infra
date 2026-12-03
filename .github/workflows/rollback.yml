@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Previously successful release, for example v1.1'
+        description: 'Known-good v1.N release; must have a deployed-v1.N ECR tag'
         required: true
         type: string
 
