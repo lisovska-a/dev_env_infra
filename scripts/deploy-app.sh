@@ -5,7 +5,13 @@ IMAGE="$1"
 REGION="$2"
 [[ "$IMAGE" =~ ^432649419320\.dkr\.ecr\.us-east-1\.amazonaws\.com/[a-z0-9_./-]+@sha256:[a-f0-9]{64}$ ]]
 # Avoid racing first-boot Docker setup or another deployment.
-cloud-init status --wait
+if ! cloud-init status --wait; then
+  cloud-init status --long || true
+  echo 'Cloud-init finished with errors; checking deployment prerequisites.' >&2
+fi
+command -v aws
+command -v docker
+systemctl is-active --quiet docker
 exec 9>/var/lock/app-dev-deploy.lock
 flock -w 60 9
 CONFIG=$(mktemp -d)

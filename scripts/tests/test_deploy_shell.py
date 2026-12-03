@@ -15,6 +15,8 @@ args = sys.argv[1:]
 exit_code = 0
 if command == 'aws':
     print('test-password')
+elif command == 'cloud-init':
+    exit_code = 1
 elif command == 'curl':
     exit_code = 22 if os.environ.get('FAIL_HEALTH') else 0
 elif command == 'docker':
@@ -52,7 +54,7 @@ class DeployShellTest(unittest.TestCase):
                 state = root / 'state.json'
                 old = {'app-dev': {'image': 'sha256:old', 'running': True}}
                 state.write_text(json.dumps(old))
-                for name in ('docker', 'aws', 'curl', 'cloud-init', 'flock'):
+                for name in ('docker', 'aws', 'curl', 'cloud-init', 'flock', 'systemctl'):
                     executable = root / name
                     executable.write_text(FAKE_HOST)
                     executable.chmod(0o755)
