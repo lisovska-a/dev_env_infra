@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import tarfile
 import unittest
 from unittest.mock import patch
 
@@ -19,8 +20,10 @@ class PromotionTest(unittest.TestCase):
     def test_publish_then_retry_reuses_version_without_rebuilding_or_pushing(self):
         sha = "a" * 40
         image_id = "sha256:" + "b" * 64
+        config = b'{"architecture":"amd64"}'
+        config_digest = "sha256:" + hashlib.sha256(config).hexdigest()
         digest = "sha256:" + "c" * 64
-        manifest = json.dumps({"config": {"digest": image_id}})
+        manifest = json.dumps({"config": {"digest": config_digest}})
         tags = {}
         pushes = []
 
@@ -49,8 +52,14 @@ class PromotionTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            archive = b"test archive"
-            (root / "app-image.tar").write_bytes(archive)
+            with tarfile.open(root / "app-image.tar", "w") as saved:
+                for name, content in [("config.json", config), ("manifest.json", json.dumps([
+                    {"Config": "config.json", "RepoTags": ["app-dev:" + sha[:12]]}
+                ]).encode())]:
+                    entry = tarfile.TarInfo(name)
+                    entry.size = len(content)
+                    saved.addfile(entry, io.BytesIO(content))
+            archive = (root / "app-image.tar").read_bytes()
             (root / "image.json").write_text(json.dumps({
                 "commit": sha, "image": "app-dev:" + sha[:12], "image_id": image_id,
                 "archive_sha256": hashlib.sha256(archive).hexdigest(),

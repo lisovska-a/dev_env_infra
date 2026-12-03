@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tarfile
 
 
 def run(*args):
@@ -53,6 +54,14 @@ def main():
             checksum.update(chunk)
     if checksum.hexdigest() != metadata["archive_sha256"]:
         raise ValueError("Image archive checksum mismatch")
+    # Docker's containerd store may expose a manifest ID instead of the config ID.
+    # Read the actual config identity from the exact archive that passed scanning.
+    with tarfile.open(archive) as saved:
+        manifests = json.load(saved.extractfile("manifest.json"))
+        if len(manifests) != 1 or image not in manifests[0].get("RepoTags", []):
+            raise ValueError("Expected exactly the scanned application image")
+        config_digest = "sha256:" + hashlib.sha256(
+            saved.extractfile(manifests[0]["Config"]).read()).hexdigest()
     os.environ["AWS_PAGER"] = ""
 
     def aws(*args):
@@ -75,7 +84,7 @@ def main():
             raise ValueError("Loaded image identity, commit label, or architecture mismatch")
         remote = get_image(short_sha)
         if remote:
-            if json.loads(remote["imageManifest"]).get("config", {}).get("digest") != loaded["Id"]:
+            if json.loads(remote["imageManifest"]).get("config", {}).get("digest") != config_digest:
                 raise ValueError("Commit tag already identifies a different build; refusing overwrite")
         else:
             # Keep the ECR password in a temporary Docker config, never the worker's home.
@@ -92,7 +101,7 @@ def main():
                     subprocess.run(["docker", "image", "rm", f"{repository_url}:{short_sha}"],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             remote = get_image(short_sha)
-        if not remote or json.loads(remote["imageManifest"]).get("config", {}).get("digest") != loaded["Id"]:
+        if not remote or json.loads(remote["imageManifest"]).get("config", {}).get("digest") != config_digest:
             raise ValueError("ECR image does not match the scanned image")
         digest = remote["imageId"]["imageDigest"]
         images = aws("ecr", "describe-images", "--repository-name", repository)["imageDetails"]
