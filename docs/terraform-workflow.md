@@ -1,0 +1,301 @@
+# Terraform workflow walkthrough
+
+The workflow is `.github/workflows/terraform.yml`. It implements the Terraform
+portion of the attached GitLab contract using GitHub Actions terminology:
+merge request → pull request, job `needs` → job `needs`, manual deployment → a
+protected GitHub environment. App tests, dependency auditing, a private-worker
+Docker build and a blocking image scan precede Terraform. Approved main apply promotes the scanned artifact to ECR; SSM container replacement with local rollback follows promotion. Migrations,
+persistent release rollback, and the full feature-push contract remain.
+
+## One-time setup before the first run
+
+Follow [manual AWS IAM setup](manual-oidc/README.md). It provides exact JSON for
+the already-verified repository prefix and both roles, plus GitHub environment
+settings. The OIDC provider and roles are manually managed outside Terraform.
+There is no additional bootstrap state or role-provisioning script.
+
+The runner and ECR image must already exist before the workload workflow can run.
+Protect `main` with required PR review and Terraform status checks. Use `feature/*`
+branches. Fork PRs receive validation only; trusted same-repository feature PRs
+receive state access through the read-only role. GitHub's default PR subject does
+not contain the source branch: `feature/*` is a workflow condition, not an IAM
+subject restriction. The apply subject names environment `dev`, so main-only
+deployment restrictions on that environment are essential.
+
+## When it runs
+
+- A pull request targeting `main` runs validation. Same-repository PRs from
+  `feature/*` also run a read-only plan.
+  Forks receive validation only: no OIDC job and no private runner access.
+- A merge/push to `main` runs validation and a read-only preview plan, then queues
+  the apply job behind the `dev` environment's approval gate.
+- **Actions → Terraform dev → Run workflow** lets you retry on `main`, for example
+  after fixing IAM or runner availability. Selecting another branch runs only
+  validation. The workflow must be on the default branch for the button to appear.
+- App-only changes also run these checks, usually producing a no-change Terraform
+  plan. There are no path filters: required checks must not remain pending on
+  app-only PRs. There is no separate feature-push trigger, avoiding duplicate
+  push/PR Terraform runs.
+
+## Top-level settings
+
+`permissions: contents: read` gives checkout read access to repository contents.
+Only the AWS jobs add `id-token: write`, which allows requesting a GitHub OIDC
+identity token; it does not itself grant AWS write access.
+
+`concurrency` groups runs by PR number or branch. `cancel-in-progress: false`
+avoids interrupting a running apply when another commit arrives. GitHub may
+replace a pending run with a newer one; it is not a FIFO deployment queue.
+S3's native state lock still protects Terraform writes, including against local
+Terraform commands outside GitHub Actions.
+
+`TF_VERSION` pins the CLI to the locally used 1.15.8. `TF_IN_AUTOMATION` removes
+interactive hints; `TF_INPUT=false` makes missing configuration fail instead of
+waiting for input. `AWS_REGION` selects `us-east-1`. The metadata-disable flag
+prevents an AWS credential fallback to the runner's instance profile if OIDC
+fails. OIDC still injects temporary `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
+and `AWS_SESSION_TOKEN` environment variables: these are short-lived STS values,
+not long-lived keys stored as GitHub secrets.
+
+Workflow defaults set `working-directory: infra/envs/dev` and Bash for all shell steps. `uses:` steps
+run in the workspace rather than inheriting that shell directory. Bash is
+explicit, so pipes and error handling behave consistently. Timeouts stop stuck
+jobs, while the two-hour apply STS session outlasts its 90-minute timeout.
+Actions use readable version tags; update them deliberately when upgrading dependencies.
+`.github/actionlint.yaml` declares `dev` as our custom runner label for the linter.
+
+## Job 1: Format and validate
+
+`runs-on: ubuntu-24.04` uses a fresh GitHub-hosted VM, so PR-controlled Terraform
+never runs on the persistent Docker-enabled worker with artifact/ECR permissions.
+It receives no AWS credentials. Checkout uses `persist-credentials: false` so
+Git does not retain the GitHub token in repository configuration.
+
+`setup-terraform` installs the pinned CLI. Its wrapper is disabled so commands
+and output extraction use the actual Terraform binary directly.
+
+- `fmt -check -recursive ../..` checks all Terraform under `infra`, failing on
+  formatting differences without editing files.
+- `init -backend=false` downloads modules/providers without opening AWS state.
+- `-lockfile=readonly` requires the committed provider lock file to be correct;
+  the pipeline cannot silently update provider selections/checksums.
+- `validate` checks Terraform syntax, references, and provider resource schemas.
+  This does not check AWS permissions, quotas, image existence, or boot success.
+
+No cache is configured yet. Correctness comes from the committed lockfile, and
+fresh PR jobs avoid sharing writable provider binaries with privileged deploys.
+
+## Job 2: Read-only plan
+
+`needs: validate` means the job starts only after validation succeeds.
+`if:` admits trusted same-repository `feature/*` PRs and `main` runs.
+
+`configure-aws-credentials` obtains a GitHub JWT and calls AWS STS
+`AssumeRoleWithWebIdentity`. AWS validates issuer, audience, subject, and role
+trust, then returns temporary role credentials. `allowed-account-ids` checks the
+account; the session name includes the run ID for auditability.
+`unset-current-credentials` clears pre-existing environment credentials first.
+
+`init` supplies bucket, state key, region, and `use_lockfile=true`. It deliberately
+omits the local `profile=terraform-dev`: the workflow uses its OIDC credentials,
+not your Mac's `~/.aws/config`. Backend secrets/state are never committed.
+
+`plan -lock=false` reads the current state and AWS resources, but does not acquire
+an S3 lock (the plan role cannot write one). It previews changes without deploying.
+`tee` saves the readable output and displays it; `pipefail` preserves Terraform
+failure even if `tee` succeeds. No binary plan or JSON state is uploaded.
+
+`upload-artifact` attaches `terraform-plan.txt` to the workflow run linked from
+the PR's checks. Its unique name includes the run and attempt; retention is three
+days. Readable plans can still reveal infrastructure details, so don't put
+secret values in Terraform. The artifact is a review aid, not an apply input.
+
+## Job 3: Approved apply
+
+`needs: plan` requires a successful preview. Its `if:` excludes every PR and every
+non-main ref. `runs-on: [self-hosted, Linux, X64, dev]` selects your EC2 worker.
+It will remain queued if that runner is offline or its labels differ.
+
+`environment: dev` creates the deployment association and, once configured,
+requires approval before any job steps execute. Its URL comes from the actual
+Terraform ALB output after apply. The AWS role trusts the environment subject,
+not a wildcard branch or PR. GitHub environment rules enforce main-only use.
+
+On the persistent worker, `rm -rf .terraform` removes cached backend metadata and
+providers from earlier runs; it does not delete AWS state or the committed
+`.terraform.lock.hcl`. Init then selects the same S3 backend using OIDC.
+
+After approval, separate plan and apply steps generate a **fresh main plan**, with a five-minute wait
+for the S3 lock, and applies that exact saved plan. It intentionally does not
+apply a PR artifact: the merge commit and state may have changed. Approval
+therefore authorizes planning/applying the main commit; it is not approval of an
+immutable pre-approval binary plan. A future stricter flow could store a protected
+main plan and require approval of that exact artifact.
+
+`terraform apply deploy.tfplan` needs no `-auto-approve` because supplying the
+saved plan is explicit authorization. Terraform updates state and releases its
+lock afterward. A stale plan fails rather than silently applying against newer
+state. On failure, inspect the run; never force-unlock without checking whether
+another Terraform operation is running.
+
+The URL step prints the ALB URL into the job summary and the environment link.
+The final curl checks `/health`, retrying while the app becomes healthy. This
+does not prove the DB is integrated or that the GitHub runner registered correctly.
+The `always()` cleanup removes the local plan and backend cache even after failure;
+these files can contain sensitive values. It does not run `terraform destroy`.
+
+## Current limits and teardown
+
+- The runner belongs to the same state it applies. Replacing its own launch
+  template/ASG, its IAM role, or its network can interrupt the workflow. Bootstrap
+  or repair these runner resources locally; a separate runner state/lifecycle is
+  the next improvement before unattended runner-infrastructure updates.
+- Do not destroy this environment from that same worker. Run final teardown from
+  your terminal, keep the remote backend until completion, and remove the CI IAM
+  roles manually in IAM after workload teardown. Remove their inline policies
+  and managed-policy attachments before deleting the roles. Remove the OIDC
+  provider separately only if no other workflows use it.
+- ECR must already contain `latest` before the first app instances start. The
+  workflow promotes the scanned image after apply and deploys it through SSM;
+  an image-only change does not require an ASG refresh.
+- `ami_id = null` tracks the latest Ubuntu AMI and may produce a new plan when
+  Canonical publishes an image. Pin it when you want stable, unchanged plans.
+- Configure both the GitHub environment and manually-created OIDC roles before merging this file;
+  otherwise the workflow will fail or queue. No GitHub/AWS settings are changed
+  automatically by adding these local files.
+
+References:
+[GitHub OIDC in AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws),
+[deployment environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
+[self-hosted runner security](https://docs.github.com/en/actions/reference/security/secure-use),
+[AWS credentials action](https://github.com/aws-actions/configure-aws-credentials).
+
+## Small-worker memory and replacement
+
+The private worker has 1 GiB RAM and 2 GiB persistent swap on encrypted EBS.
+Terraform plan/apply steps use `-parallelism=2`. If a job is canceled unexpectedly,
+check kernel OOM logs before increasing workflow timeouts. A successful swap setup
+is visible in `swapon --show` and `free -h` through SSM.
+
+Runner launch-template changes affect future instances without automatically
+refreshing the worker ASG. Refresh it from outside CI after active jobs finish;
+otherwise Terraform could terminate the instance executing its own apply. App
+instance refresh behavior is unchanged. Changes to the runner's network or IAM
+still need care because this state also owns its execution infrastructure.
+
+## Application quality gates
+
+`test` and `dependency_audit` run in parallel with Terraform validation on fresh
+GitHub-hosted machines. Both use Python 3.12 and cache pip downloads by
+`app/requirements.txt`. The test job executes the existing Flask unittest. The
+pinned pip-audit 2.10.1 audits requirements including resolved dependencies, fails
+on known vulnerabilities or collection errors, and uploads a JSON report even
+when the audit fails. No ignore list or continue-on-error bypass is configured.
+
+After tests and audit pass, `build` runs only for trusted same-repository
+`feature/*` PRs or main, using the private EC2 worker. Fork code is never assigned
+to that worker. The checked-out app commit is the PR head SHA (main uses its
+commit SHA); the local image gets a 12-character SHA tag and full commit label.
+Docker builds once for linux/amd64. It saves a tar archive and `image.json` commit
+metadata as a three-day GitHub Actions artifact, then removes its exported files
+and image tag from the worker. Docker's build cache remains available on disk.
+
+`image_scan` explicitly depends on `build`, downloads that run's image artifact,
+and scans the tar with Trivy. It uses a hosted VM so the vulnerability database
+and scan do not compete for the small private worker's memory. Both OS and library
+vulnerabilities are checked; HIGH/CRITICAL findings fail the job, including findings
+without a fix. The JSON report is uploaded even on failure. The Trivy database
+is downloaded for the scan; cached database reuse is disabled in this first version.
+
+Terraform `plan` depends on validation, tests, dependency audit and image scan.
+Any failed gate blocks plan and therefore apply. Fork PRs receive tests/audit and
+Terraform validation only; private build/scan/plan/apply are skipped. There is still
+no separate feature-push trigger until a PR is opened.
+
+After successful approved main apply, promotion uploads this exact scanned image
+to ECR. The SSM step now replaces existing app containers; before that step the app remains on its
+previously pulled image until a separate deployment/instance refresh occurs.
+
+The original Debian-based image failed the strict scan. The Dockerfile now uses
+Python 3.12 on Alpine 3.24 and applies apk security updates. The replacement passed
+local non-root endpoint checks and Trivy 0.77.0 with zero HIGH/CRITICAL findings
+at verification time. Future vulnerability database updates can still block it;
+no unfixed-vulnerability exclusion or scan bypass was added.
+
+## Promote the scanned image after approved main apply
+
+Apply directly declares `build` and `image_scan` in its `needs`, downloads that
+run/attempt's archive into a temporary directory and calls `scripts/promote-image.py`.
+The approved environment's OIDC credentials authorize ECR operations; PRs never
+enter this job. No additional job or second approval gate is introduced.
+
+Build metadata records the full source SHA, image config ID and archive SHA-256.
+Promotion checks those fields, the loaded image's revision label and linux/amd64
+architecture before publishing. Default Buildx attestations are disabled for this
+single-platform archive so the registry manifest represents the scanned image.
+
+The first upload uses the 12-character commit tag. An existing commit tag is
+accepted only when its config ID matches; a different build fails rather than
+silently replacing an immutable tag. ECR's manifest is checked against the local
+config ID after upload. Version selection starts at `v1.0` and increments the
+highest existing `v1.N` number. An already-versioned digest reuses its version on
+retry. ECR adds the version and `latest` tags to the same manifest without another
+build or layer upload. The workflow's serialized main runs avoid CI version races;
+an external concurrent version-tag creator causes a collision failure, not an
+overwrite.
+
+The Docker registry password is passed over stdin and stored only in a temporary
+Docker config deleted on exit. Loaded/tagged images are removed afterward. No AWS
+or GitHub token is written into the archive or publication metadata. The final
+`promotion.json` records commit, version, digest and immutable image URI; it is
+uploaded as a 30-day artifact and printed in the job summary. The exact URI is
+used by the following SSM deployment step, without requiring a Terraform
+image variable.
+
+Publishing `latest` is not deployment of the new version to existing containers.
+The existing `/health` step checks availability of the currently running app;
+version-aware post-deploy verification will be added with the SSM deployment job.
+Keep the one-time ECR/image/runner bootstrap sequence: the app ASG cannot boot
+from an empty registry before promotion at the end of the first full apply.
+
+## Deploy the promoted image through SSM
+
+Before running this workflow, attach the additional inline policy using an IAM
+identity allowed to update the CI role (the CI role cannot update itself):
+
+```bash
+aws iam put-role-policy \
+  --profile bootstrap \
+  --role-name terraform-ci-apply-dev \
+  --policy-name app-deploy-dev \
+  --policy-document file://docs/manual-oidc/app-deploy-permissions.json
+```
+
+The workflow calls `scripts/deploy-app.py` after promotion. It waits up to 20
+minutes for an app ASG refresh to finish and the single healthy instance to be
+online in SSM. It sends `scripts/deploy-app.sh` through AWS-RunShellScript, then
+waits for command completion. Only app-tagged instances are allowed targets.
+The GitHub worker sends the command; the app instance uses its own instance role
+to pull the image. No SSH or stored AWS keys are needed.
+
+The Ubuntu script waits for cloud-init, locks against simultaneous deployments,
+pulls the immutable promoted digest, and preserves the old container while
+starting its replacement with the existing Docker restrictions. A local health
+check and image-ID comparison must pass. On failure it restores the old
+container and fails the workflow. On success it removes the old container;
+the workflow then checks the public ALB health URL. The single-instance setup
+has brief downtime during replacement. An ALB-check failure does not currently
+trigger rollback. Rollback covers normal command errors, not instance loss or
+forced process termination.
+
+New instances still boot from ECR `latest`. A failed deployment does not move
+that tag back; inspect the previous release before replacing instances after a
+failure. This is container rollback, not a persistent release rollback.
+
+The `app-deployment` workflow artifact retains the instance ID, SSM command ID,
+image URI and final command status for 30 days. If polling times out, its status
+is `PollingTimedOut`; inspect that command in SSM before retrying because the
+remote command may still be running. Successful commands are also linked by ID
+in the job summary. Local tests exercise successful replacement and restoration
+of the previous container after either startup failure or health-check failure,
+using simulated host commands rather than changing AWS resources.

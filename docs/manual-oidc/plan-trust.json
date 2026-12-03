@@ -1,0 +1,21 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::432649419320:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com:sub": [
+            "repo:lisovska-a@209936585/dev_env_infra@1440206898:pull_request",
+            "repo:lisovska-a@209936585/dev_env_infra@1440206898:ref:refs/heads/main"
+          ]
+        }
+      }
+    }
+  ]
+}

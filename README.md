@@ -154,7 +154,8 @@ Retain the backend while the environment is still managed; don't delete state fi
 
 `app/` contains a small Flask app: `/` displays a greeting and `/health` returns
 `{"status":"ok"}`. Gunicorn listens on port 8000. The Dockerfile uses two build
-stages and a non-root runtime user. One unittest checks both HTTP endpoints.
+stages on Python 3.12 / Alpine 3.24 and a non-root runtime user. Alpine package
+updates are applied during the build. One unittest checks both HTTP endpoints.
 
 ```bash
 python3 -m venv .venv
@@ -463,8 +464,11 @@ and applies `main` on the private runner after approval through the protected
 Before enabling it, follow the manual IAM and environment setup in the
 [complete workflow walkthrough](docs/terraform-workflow.md). That guide explains
 each job, command, permission, artifact, and the remaining application-CI work.
-The workflow does not build or publish images; publish `latest` before the first
-application deployment. Local commands above remain for bootstrap and recovery.
+The workflow tests the app, audits Python dependencies, builds an image on the
+private worker, and scans that exact image before Terraform can plan/apply. After the approved main Terraform apply, it promotes that exact scanned archive
+to ECR without rebuilding: commit SHA, auto-incremented `v1.N`, and mutable `latest`.
+Bootstrap still requires publishing `latest` manually before the first application
+deployment. Local commands above remain for bootstrap and recovery.
 
 The OIDC provider and both CI IAM roles are created manually in AWS IAM, outside
 Terraform. Follow [manual IAM setup](docs/manual-oidc/README.md); the exact trust
@@ -478,3 +482,19 @@ Docker builds. Runner launch-template updates do not automatically refresh its
 ASG, because that could terminate the worker executing Terraform. After jobs finish,
 refresh `github-runner-dev` from your local terminal when runner replacement is
 needed. The app ASG continues to use automatic instance refresh.
+
+Promotion is implemented by `scripts/promote-image.py`: it verifies the archive
+checksum, full commit, image config ID, architecture and commit label, then pushes
+one image and adds the version/latest tags using ECR manifest operations. Retrying
+the same artifact reuses its version. A commit tag pointing at a different build
+fails rather than being overwritten. Published digest/version metadata is retained
+as a 30-day workflow artifact. The following SSM step replaces the running
+container with this digest and checks its image ID and local health, followed by
+the public ALB health check. Failed container startup restores the old container. Swapping to Alpine changes the container userspace only; EC2
+hosts remain Ubuntu. Future native Python dependencies must support musl or be
+built in the dependency stage.
+
+The approved main workflow now deploys the promoted image by digest through SSM.
+Attach `docs/manual-oidc/app-deploy-permissions.json` to `terraform-ci-apply-dev`
+as the inline policy `app-deploy-dev` before running it. See the workflow guide
+for the command and rollback behavior.

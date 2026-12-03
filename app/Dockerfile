@@ -1,18 +1,20 @@
-FROM python:3.12-slim AS dependencies
+FROM python:3.12-alpine3.24 AS dependencies
 
 WORKDIR /build
 COPY requirements.txt .
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+RUN apk upgrade --no-cache \
+    && pip install --no-cache-dir --prefix=/install -r requirements.txt
 
-FROM python:3.12-slim AS runtime
+FROM python:3.12-alpine3.24 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY --from=dependencies /install /usr/local
 
-RUN groupadd --gid 10001 app \
-    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin app
+RUN apk upgrade --no-cache \
+    && addgroup -S -g 10001 app \
+    && adduser -S -D -H -u 10001 -G app app
 
 COPY --chown=10001:10001 app.py .
 
