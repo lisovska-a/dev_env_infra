@@ -3,18 +3,15 @@ name: App dev
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "app/**"
-      - "scripts/promote-image.py"
-      - "scripts/deploy-app.*"
-      - "scripts/tests/**"
-      - ".github/workflows/app.yml"
   push:
     branches: [main]
     paths:
       - "app/**"
       - "scripts/promote-image.py"
       - "scripts/deploy-app.*"
+      - "scripts/migrate-db*.py"
+      - "scripts/ssm_command.py"
+      - "scripts/release-image.py"
       - "scripts/tests/**"
       - ".github/workflows/app.yml"
   workflow_dispatch:
@@ -28,7 +25,7 @@ defaults:
     working-directory: .
 
 concurrency:
-  group: app-dev-${{ github.event.pull_request.number || github.ref }}
+  group: app-release-dev-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -260,3 +257,44 @@ jobs:
         if: always()
         run: |
           rm -rf "$RUNNER_TEMP/app-image"
+
+  migrate:
+    name: Migrate database schema
+    needs: deploy
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, dev]
+    timeout-minutes: 25
+    concurrency:
+      group: aws-dev-deployment
+      cancel-in-progress: false
+    environment:
+      name: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::432649419320:role/terraform-ci-apply-dev
+          role-session-name: github-migrate-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: '432649419320'
+          unset-current-credentials: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-deployment-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/app-migration
+      - uses: actions/download-artifact@v4
+        with:
+          name: published-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/app-migration
+      - name: Apply numbered migrations through SSM
+        run: python3 scripts/migrate-db.py "$RUNNER_TEMP/app-migration/deployment.json"
+      - name: Verify health and mark release as known-good
+        run: python3 scripts/release-image.py mark-good "$RUNNER_TEMP/app-migration/promotion.json"
+      - name: Clean up release metadata
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/app-migration"

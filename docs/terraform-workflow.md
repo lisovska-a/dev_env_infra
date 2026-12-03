@@ -317,3 +317,23 @@ triggers both workflows; their mutation jobs are serialized by the shared
 For first provisioning, run infrastructure bootstrap before app delivery.
 The app job currently reuses the existing deployment role and `dev` environment;
 a separate app-only IAM role can narrow AWS permissions later.
+
+## Migrations and manual rollback
+
+App delivery now has a separate main-only `migrate` job after deployment. It
+explicitly downloads the deployment and promotion artifacts, invokes SSM on the
+same backend instance, verifies that it still runs the deployed digest, then
+executes numbered SQL migrations. The backend alone reads the RDS managed secret.
+Apply the new backend IAM policy through Terraform before running this job.
+After migrations and health succeed, an immutable `deployed-v1.N` ECR marker
+records that the release passed. An unsuccessful release is not marked.
+
+`rollback.yml` is manually dispatched on main with an explicit version. It accepts
+only versions with a matching successful marker, reuses `deploy-app.py`, and moves
+`latest` only after health succeeds. It does not run Terraform or downgrade the
+schema. The app and rollback workflows share a release-level concurrency group;
+mutation jobs also share the existing infrastructure deployment group. This does
+not guarantee ordering for infrastructure/app workflows triggered together.
+See README for bootstrap permissions, the migration rationale, commands, and
+rollback demonstration steps. No GitHub protection rules are installed by these
+workflow changes; repository protection has been deferred by user choice.

@@ -26,3 +26,8 @@ variable "ami_id" {
   type        = string
   default     = null
 }
+
+variable "database_secret_arn" {
+  description = "Exact RDS-managed secret readable by backend migration commands."
+  type        = string
+}

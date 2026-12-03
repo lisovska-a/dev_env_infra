@@ -45,3 +45,16 @@ resource "aws_iam_instance_profile" "application" {
   role = aws_iam_role.application.name
   tags = { Name = "app-instance-dev" }
 }
+
+resource "aws_iam_role_policy" "database_secret" {
+  name = "app-database-secret-dev"
+  role = aws_iam_role.application.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "secretsmanager:GetSecretValue"
+      Resource = var.database_secret_arn
+    }]
+  })
+}

@@ -44,6 +44,7 @@ module "ec2" {
   app_security_group_id = module.network.app_security_group_id
   target_group_arn      = module.alb.target_group_arn
   repository_arn        = module.ecr.repository_arn
+  database_secret_arn   = module.db.master_secret_arn
   ami_id                = var.ami_id
   user_data = templatefile("${path.module}/../../templates/app-user-data.sh.tftpl", {
     aws_region     = var.aws_region

@@ -1,3 +1,10 @@
+> **Current status:** GitHub protection rules are deferred by user choice. The
+> stricter trust JSONs and custom-subject configuration below are prepared but
+> have **not** been applied in AWS/GitHub. Live CI still uses the earlier
+> environment-based write trust. Apply the coordinated commands in “Main-only
+> OIDC and repository protections” before treating those JSONs as the live setup.
+> Branch-protection commands are optional reference, not a completed task.
+
 # Create the CI roles manually in AWS IAM
 
 Use an IAM administrator in account `432649419320`. The roles and OIDC provider
@@ -54,7 +61,7 @@ setup attempts. This is a manual snapshot of `scripts/policies/terraform-infra.j
 and `terraform-state.json`; review/update it manually when workload permissions
 change, keeping the CI identity protection statement and checking the size limit.
 
-## 3. Protect the GitHub environment before running apply
+## 3. Earlier environment-based trust (live setup; protections deferred)
 
 In **GitHub → repository Settings → Environments → dev**:
 
@@ -63,7 +70,8 @@ In **GitHub → repository Settings → Environments → dev**:
 - Disable approval bypass where available; prevent self-review if another reviewer
   is available.
 
-The apply trust uses the `:environment:dev` subject. Environment subjects do not
+The live apply trust currently uses the `:environment:dev` subject; the prepared
+replacement JSON uses an explicit main ref. Environment subjects do not
 include a branch, so the main-only environment rule is required to enforce the
 branch restriction. Adding the YAML alone does not create an approval gate.
 
@@ -89,3 +97,55 @@ roles' inline policies/attachments and delete the roles. Delete the OIDC provide
 only if no other workflow uses it.
 
 Reference: [GitHub OIDC with AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws).
+
+## Main-only OIDC and repository protections
+
+The hardened trust JSONs use a customized subject containing `repo` and `ref`.
+The immutable repository IDs remain included. The write role accepts only
+`repo:lisovska-a@209936585/dev_env_infra@1440206898:ref:refs/heads/main`.
+The plan role accepts main and PR merge refs, with read-only permissions.
+Workflow filters additionally restrict PR plans to same-repository feature branches.
+An environment name alone is no longer used as proof of the branch.
+
+Apply the AWS trusts **before** changing the GitHub subject. Do not change the
+GitHub setting if either AWS command fails; it would break the existing jobs.
+An administrator can temporarily attach `trust-update-permissions.json` to
+BootstrapUser to permit only these two role trust updates. Remove that temporary
+policy afterward. The currently connected bootstrap identity was denied this
+operation, so the live policies have not yet changed.
+
+```bash
+aws iam update-assume-role-policy --profile bootstrap \
+  --role-name terraform-plan-dev \
+  --policy-document file://docs/manual-oidc/plan-trust.json &&
+aws iam update-assume-role-policy --profile bootstrap \
+  --role-name terraform-ci-apply-dev \
+  --policy-document file://docs/manual-oidc/apply-trust.json &&
+gh api --method PUT repos/lisovska-a/dev_env_infra/actions/oidc/customization/sub \
+  --input docs/manual-oidc/github-subject.json
+```
+
+After GitHub Pro is enabled for this private personal repository, apply:
+
+```bash
+gh api --method PUT repos/lisovska-a/dev_env_infra/branches/main/protection \
+  --input docs/manual-oidc/main-protection.json
+```
+
+This requires PRs, one approval from another eligible reviewer, passing app and
+Terraform checks on the current base, resolved conversations, and protects main
+from force pushes/deletion. Administrators are included. Ensure a second reviewer
+is available: authors cannot approve their own PR. PR workflows run on all paths
+so required checks will not remain pending on documentation-only changes. Push
+workflows retain path filters to keep infrastructure/app delivery independent.
+Merge the workflow changes before enabling the required checks.
+
+GitHub Pro supports private branch protections, but native required reviewers
+for private deployment environments require GitHub Enterprise. Upgrading to Pro
+alone does not turn the current `dev` environment into a manual deployment gate.
+Choose an Enterprise environment gate or implement a separate manual-dispatch
+release approval flow before claiming the capstone approval requirement is met.
+
+Verify main OIDC success and PR read-only OIDC success after applying. Also test
+that a feature ref cannot assume the write role. Do not enable AWS write trust
+for wildcard refs to fix an authentication error.

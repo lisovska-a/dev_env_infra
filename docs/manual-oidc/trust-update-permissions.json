@@ -1,0 +1,16 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:UpdateAssumeRolePolicy"
+      ],
+      "Resource": [
+        "arn:aws:iam::432649419320:role/terraform-plan-dev",
+        "arn:aws:iam::432649419320:role/terraform-ci-apply-dev"
+      ]
+    }
+  ]
+}

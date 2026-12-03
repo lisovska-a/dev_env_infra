@@ -510,3 +510,119 @@ Infrastructure, the runner, and the initial app image must already exist.
 Both deployment jobs share a concurrency group so they do not mutate dev at the
 same time. The app job currently reuses the existing OIDC deployment role; its
 permissions have not been reduced to an app-only role yet.
+
+### Database migrations
+
+The app workflow now finishes with a main-only **Migrate database schema** job on
+our private runner. The runner sends an SSM command to the deployed backend;
+only that backend's security group can reach PostgreSQL. Apply the infrastructure
+change first: `app-instance-dev` needs the new `app-database-secret-dev` policy.
+It grants `GetSecretValue` only for this RDS instance's managed secret. Neither
+the runner nor CI needs permission to read the secret value.
+
+```bash
+export AWS_PROFILE=terraform-dev
+terraform -chdir=infra/envs/dev plan -out=migrations.tfplan
+terraform -chdir=infra/envs/dev apply migrations.tfplan
+```
+
+Review the plan before applying, or use the separate Terraform workflow. On a
+commit changing both infrastructure and app delivery, finish the infrastructure
+run first; the two workflows do not guarantee execution order.
+
+Add new numbered SQL files to `app/migrations/`. `001_create_notes.sql` creates a
+small `notes` table. The migration command creates `appdb` if absent and maintains
+`schema_migrations` with a SHA-256 checksum per file. It serializes schema changes
+with a PostgreSQL advisory lock, commits DDL and ledger entries together, skips
+already-applied files, and rejects edits to applied files. Never edit or delete an
+applied migration: add a new file. Use additive, backward-compatible SQL so older
+application versions keep working after rollback. The first version of the app
+still does not read/write notes; this job proves the schema lifecycle.
+
+We chose a small Python/SQL migration runner rather than a Terraform PostgreSQL
+provider: schema deployment stays in app delivery, Terraform does not need DB
+network access or passwords, and failures roll back transactionally. The host
+uses Ubuntu's `python3-psycopg2` package. It reads Secrets Manager into memory and
+connects with certificate/hostname verification using AWS's RDS CA bundle. No
+password is written to artifacts, user-data, command arguments, or Terraform.
+The RDS master account is used for this small exercise; a dedicated migration
+user is a future least-privilege improvement.
+
+To demonstrate repeatability, run the full app workflow twice. The second migration invocation
+prints `Already applied`. A failed migration fails the pipeline and does not mark
+the release as known-good. A migration failure does not automatically revert the
+already-deployed app container.
+
+### Manual release rollback
+
+After successful migration and a fresh health check, the pipeline adds an
+immutable ECR marker such as `deployed-v1.2` to that release's digest. Only marked
+releases can be selected for rollback. Versions published before this mechanism
+was installed are not automatically marked as known-good.
+
+```bash
+# List successful release markers.
+aws ecr list-images --profile terraform-dev --region us-east-1 \
+  --repository-name app-image-dev \
+  --query 'imageIds[?starts_with(imageTag || `""`, `"deployed-v"`)].imageTag' \
+  --output table
+
+# Replace v1.2 with the previous successful version you want to restore.
+gh workflow run rollback.yml --ref main -f version=v1.2
+```
+
+The **Rollback app dev** workflow runs only from main on the private worker.
+It resolves the known-good version to its digest, redeploys through SSM, checks
+local and ALB health, and only then restores ECR `latest`. New ASG instances will
+therefore pull that restored version. No image is rebuilt, no new version number
+is allocated, and no Terraform commands run. The workflow shares release
+concurrency with app delivery and deployment concurrency with infrastructure.
+Keep the required ECR versions; deleting them removes the ability to roll back.
+Database migrations are not reversed by application rollback. Destructive schema
+changes require a separate recovery plan.
+
+For the defence: create two successful releases, dispatch rollback to the first,
+show the workflow success and SSM image digest, then verify `latest` points to the
+first release and `/health` succeeds. This manual demonstration has not yet been
+performed against AWS for these changes.
+
+### Mentor review: implemented versus demonstrated
+
+The last verified infrastructure run is
+[47145552642](https://github.com/lisovska-a/dev_env_infra/actions/runs/47145552642)
+and the last verified app deployment is
+[47157162899](https://github.com/lisovska-a/dev_env_infra/actions/runs/47157162899).
+That app run published and deployed `v1.1` with passing dependency/image scans,
+SSM container replacement and an ALB health check. These runs precede the new
+migration and manual rollback jobs; they are not evidence that those jobs ran.
+
+Show the mentor:
+
+1. The network and security boundaries: six subnets, private app/runner/DB,
+   ALB-to-app and app-to-DB security-group rules, NAT and optional endpoints.
+2. Terraform modules, S3 state/native locking, instance profiles/IMDSv2, RDS
+   encryption, retention and Multi-AZ; explain the separate bootstrap resources.
+3. The two green runs above, short-SHA/version tags in ECR, scan reports,
+   deployment metadata, app URL and an SSM session without SSH.
+4. The separate Terraform and app workflows: immutable artifact promotion,
+   private-worker builds/deployments, OIDC roles and serialized mutation jobs.
+5. New migration code and local PostgreSQL proof: creation, second-run skip,
+   checksum rejection and transactional rollback. Explain that AWS migration
+   execution still requires applying the backend secret-read IAM change.
+6. The manual rollback workflow and tests. Live rollback proof still requires
+   two successful releases with `deployed-v1.N` markers and a rollback run.
+
+Disclose the remaining gaps: protection rules were deliberately deferred; the
+`dev` environment currently has no enforced reviewer gate; explicit-main OIDC
+hardening is prepared but not applied; feature pushes without a PR are not yet
+covered; GitHub Actions replaces the requested GitLab platform (mentor acceptance
+needed); HTTPS, provider caching, unchanged-plan proof and a final complete
+teardown/cleanup demonstration remain. The repository is private, so arrange
+mentor access. Do not claim full L2 completion until outstanding requirements
+are demonstrated or explicitly accepted as deviations.
+
+The next safe live sequence is: apply the backend IAM change through the Terraform
+workflow; run app delivery and verify its migration job; run it again to prove
+idempotency; create a second successful release; dispatch rollback to the first;
+verify the container digest, ECR `latest`, and public health. Finally perform an
+unchanged plan and the documented teardown from a machine other than the worker.

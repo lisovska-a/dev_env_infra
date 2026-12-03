@@ -1,0 +1,49 @@
+name: Rollback app dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Previously successful release, for example v1.1'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Serialize the complete app release and rollback, including migrations.
+concurrency:
+  group: app-release-dev-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, dev]
+    timeout-minutes: 60
+    concurrency:
+      group: aws-dev-deployment
+      cancel-in-progress: false
+    environment:
+      name: dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: 'true'
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::432649419320:role/terraform-ci-apply-dev
+          role-session-name: github-rollback-${{ github.run_id }}
+          role-duration-seconds: 7200
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: '432649419320'
+          unset-current-credentials: true
+      - name: Redeploy known-good digest and restore latest
+        run: python3 scripts/release-image.py rollback "$RELEASE_VERSION"
