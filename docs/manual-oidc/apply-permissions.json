@@ -416,7 +416,8 @@
       "Resource": [
         "arn:aws:iam::432649419320:role/terraform-plan-dev",
         "arn:aws:iam::432649419320:role/terraform-ci-apply-dev",
-        "arn:aws:iam::432649419320:oidc-provider/token.actions.githubusercontent.com"
+        "arn:aws:iam::432649419320:oidc-provider/token.actions.githubusercontent.com",
+        "arn:aws:iam::432649419320:role/ecr-bootstrap-dev"
       ]
     }
   ]

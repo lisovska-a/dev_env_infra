@@ -6,7 +6,9 @@ on:
   push:
     branches: [main]
     paths:
-      - "infra/**"
+      - "infra/envs/dev/**"
+      - "infra/modules/**"
+      - "infra/templates/**"
       - ".github/workflows/terraform.yml"
   workflow_dispatch:
 

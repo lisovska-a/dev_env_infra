@@ -5,7 +5,7 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 PROFILE="${AWS_PROFILE:-terraform-dev}"
 export AWS_PROFILE="$PROFILE" AWS_PAGER=""
 
-for tool in aws terraform docker git; do
+for tool in aws docker git; do
   command -v "$tool" >/dev/null || { echo "Missing command: $tool" >&2; exit 1; }
 done
 docker info >/dev/null
@@ -21,8 +21,11 @@ LOG_FILE="$ROOT_DIR/.build/publish-$TAG.log"
 exec > >(tee "$LOG_FILE") 2>&1
 trap 'echo "Publish failed. See $LOG_FILE" >&2' ERR
 
-# Requires ECR to have been applied and its output saved in remote state.
-REPOSITORY_URL="$(terraform -chdir="$ROOT_DIR/infra/envs/dev" output -raw ecr_repository_url)"
+# ECR has its own bootstrap state; no workload Terraform init is required.
+REGION="${AWS_REGION:-us-east-1}"
+REPOSITORY_NAME="${ECR_REPOSITORY_NAME:-app-image-dev}"
+REPOSITORY_URL="$(aws --profile "$PROFILE" --region "$REGION" ecr describe-repositories \
+  --repository-names "$REPOSITORY_NAME" --query 'repositories[0].repositoryUri' --output text)"
 REGISTRY="${REPOSITORY_URL%%/*}"
 REPOSITORY_NAME="${REPOSITORY_URL#*/}"
 if [[ "$REGISTRY" =~ ^432649419320\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com$ ]]; then

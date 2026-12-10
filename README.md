@@ -171,27 +171,27 @@ docker run --rm -p 8000:8000 app-dev
 # Open http://localhost:8000 in your browser.
 ```
 
-The ECR module declares the private `app-image-dev` repository with AES256
-encryption, immutable build tags, a mutable `latest` tag, and scanning on push. Dev teardown uses
-`force_delete = true`: `terraform destroy` also deletes images in this repository.
-The full dev configuration now also includes the backend ASG and ALB described below.
+The private `app-image-dev` repository is owned by the separate Terraform root
+`infra/bootstrap/ecr`, with AES256 encryption, immutable version/commit tags,
+mutable `latest`, and scanning on push. Workload Terraform only looks it up.
 
-The repository must exist before publishing. If starting from an empty environment,
-use a one-time targeted plan/apply to create ECR before the backend that needs its
-image. Targeting is only for this initial artifact dependency; use full plans afterward:
+Before the first workload deployment, run **Create ECR and seed image** from main:
 
 ```bash
-export AWS_PROFILE=terraform-dev
-terraform -chdir=infra/envs/dev init
-terraform -chdir=infra/envs/dev plan -target=module.ecr -out=ecr.tfplan
-terraform -chdir=infra/envs/dev apply ecr.tfplan
-bash scripts/publish-image.sh
+gh workflow run ecr-bootstrap.yml --ref main
 ```
 
-The publish script reads `ecr_repository_url` from Terraform output, derives the
-region from that URL, logs into ECR, and builds/pushes `linux/amd64` for the future
-`t3.micro` (even on an Apple Silicon Mac). Docker Desktop and Buildx must be
-available. It uses your selected AWS profile; no AWS keys are embedded.
+It uses the dedicated main-only OIDC role `ecr-bootstrap-dev` on a hosted runner,
+creates ECR with its own remote state, and publishes a tested/scanned initial
+image only when `latest` is missing. It does not start EC2 or deploy the app.
+See [ECR bootstrap setup and cleanup](docs/ecr-bootstrap/README.md) for IAM setup,
+state migration, and the explicit hosted-runner bootstrap exception.
+
+For local recovery, `bash scripts/publish-image.sh` now discovers ECR through the
+AWS API, so it does not need workload Terraform outputs or an initialized backend.
+It builds/pushes `linux/amd64` for `t3.micro`, including from Apple Silicon.
+Docker Desktop and Buildx must be available. It uses your selected AWS profile;
+no AWS keys are embedded. This local recovery command updates `latest` explicitly.
 The default tag combines the Git commit and UTC build time. An optional argument
 sets a unique tag explicitly, for example `bash scripts/publish-image.sh v1.0`.
 Commit application changes before publishing if you want the commit in the tag
@@ -282,7 +282,7 @@ agent installations. The launch template receives the rendered script:
 ```hcl
 user_data = templatefile("${path.module}/../../templates/app-user-data.sh.tftpl", {
   aws_region     = var.aws_region
-  repository_url = module.ecr.repository_url
+  repository_url = data.aws_ecr_repository.application.repository_url
 })
 ```
 
@@ -626,3 +626,13 @@ workflow; run app delivery and verify its migration job; run it again to prove
 idempotency; create a second successful release; dispatch rollback to the first;
 verify the container digest, ECR `latest`, and public health. Finally perform an
 unchanged plan and the documented teardown from a machine other than the worker.
+
+### ECR now has a separate lifecycle
+
+The initial repository/image can be recreated independently through
+`.github/workflows/ecr-bootstrap.yml`, before the private worker exists.
+Workload destroy preserves ECR. To delete its images too, destroy
+`infra/bootstrap/ecr` separately **after** destroying the workloads. The dedicated
+role and state bucket are retained bootstrap resources. See the bootstrap guide
+for exact commands. This supersedes earlier teardown evidence that counted ECR
+inside the 69-resource workload state.

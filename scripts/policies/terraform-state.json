@@ -4,20 +4,36 @@
     {
       "Sid": "ReadStateBucketMetadata",
       "Effect": "Allow",
-      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Action": [
+        "s3:ListBucket",
+        "s3:GetBucketLocation"
+      ],
       "Resource": "arn:aws:s3:::terraform-state-dev-432649419320"
     },
     {
       "Sid": "ReadAndWriteState",
       "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject"],
-      "Resource": "arn:aws:s3:::terraform-state-dev-432649419320/dev/terraform.tfstate"
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::terraform-state-dev-432649419320/dev/terraform.tfstate",
+        "arn:aws:s3:::terraform-state-dev-432649419320/bootstrap/ecr.tfstate"
+      ]
     },
     {
       "Sid": "ManageStateLock",
       "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::terraform-state-dev-432649419320/dev/terraform.tfstate.tflock"
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::terraform-state-dev-432649419320/dev/terraform.tfstate.tflock",
+        "arn:aws:s3:::terraform-state-dev-432649419320/bootstrap/ecr.tfstate.tflock"
+      ]
     }
   ]
 }

@@ -337,3 +337,13 @@ not guarantee ordering for infrastructure/app workflows triggered together.
 See README for bootstrap permissions, the migration rationale, commands, and
 rollback demonstration steps. No GitHub protection rules are installed by these
 workflow changes; repository protection has been deferred by user choice.
+
+## Separate ECR seed workflow
+
+`ecr-bootstrap.yml` can create the repository and seed its first image on a hosted
+runner before private compute exists. It is manual, main-only, uses its dedicated
+`ecr-bootstrap-dev` OIDC role and ECR-only remote state, and retains an existing
+`latest`. The workload Terraform root now only reads the repository and does not
+delete it. For state handoff, role setup and complete cleanup, see
+[ECR bootstrap](ecr-bootstrap/README.md). Normal app build/deploy/migrate remain
+on private runners; bootstrap building on a hosted runner is an explicit exception.
