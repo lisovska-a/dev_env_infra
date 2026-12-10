@@ -6,9 +6,10 @@ on:
 permissions:
   contents: read
 
-# Do not seed latest concurrently with normal app delivery or rollback.
+# Bootstrap must not wait behind an app build queued for an absent EC2 runner.
+# The job still shares the mutation lock with app deploy and rollback.
 concurrency:
-  group: app-release-dev-${{ github.ref }}
+  group: ecr-bootstrap-dev-${{ github.ref }}
   cancel-in-progress: false
 
 env:

@@ -64,8 +64,9 @@ The workflow:
 Then create the private worker and remaining workload infrastructure through the
 separate infrastructure/bootstrap procedure. This workflow does not create VPC,
 EC2, ALB, RDS or GitHub runners and does not solve private-runner provisioning.
-The role trust and job condition both restrict execution to main. Workflow
-concurrency prevents overlapping seed, regular app delivery and rollback runs.
+The role trust and job condition both restrict execution to main. Bootstrap has its own workflow concurrency group so an app build waiting for an
+offline private runner cannot block it. Its job still shares the mutation lock
+with regular app deployment and rollback.
 A failed scan can leave an empty repository in place; fix the finding and rerun.
 A repeat build of an already-published commit can still encounter the existing
 immutable-tag protection in the promotion script; use a new fixed commit rather
