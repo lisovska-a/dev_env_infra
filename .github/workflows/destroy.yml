@@ -1,0 +1,158 @@
+name: Destroy dev infrastructure
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Hold the existing mutation lock across BOTH jobs, not just one Terraform state.
+# No job-level copy: that would deadlock this workflow against its own lock.
+concurrency:
+  group: aws-dev-deployment
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: '1.15.8'
+  TF_IN_AUTOMATION: 'true'
+  TF_INPUT: 'false'
+  AWS_REGION: us-east-1
+  AWS_EC2_METADATA_DISABLED: 'true'
+  AWS_PAGER: ''
+
+jobs:
+  workloads:
+    name: Destroy workloads including private runner
+    if: github.ref == 'refs/heads/main'
+    # This controller survives removal of the EC2 runner.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment:
+      name: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Assume workload deployment role
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::432649419320:role/terraform-ci-apply-dev
+          role-session-name: github-destroy-${{ github.run_id }}
+          role-duration-seconds: 7200
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: '432649419320'
+          audience: sts.amazonaws.com
+          unset-current-credentials: true
+      - name: Inspect workload state
+        id: state
+        run: python3 scripts/check-terraform-state.py dev/terraform.tfstate >> "$GITHUB_OUTPUT"
+      - name: Require ECR state handoff for older environments
+        if: steps.state.outputs.legacy_ecr == 'true'
+        run: |
+          echo 'ECR is still owned by the old workload state. Complete the documented ECR state handoff first.' >&2
+          exit 1
+      - name: Terraform init for workloads
+        if: steps.state.outputs.has_resources == 'true'
+        run: |
+          terraform -chdir=infra/envs/dev init -lockfile=readonly \
+            -backend-config=bucket=terraform-state-dev-432649419320 \
+            -backend-config=key=dev/terraform.tfstate \
+            -backend-config=region=us-east-1 \
+            -backend-config=use_lockfile=true
+      - name: Terraform destroy plan for workloads
+        if: steps.state.outputs.has_resources == 'true'
+        run: |
+          terraform -chdir=infra/envs/dev plan -destroy -parallelism=4 \
+            -var=lookup_ecr_repository=false -lock-timeout=5m -out=destroy.tfplan
+      - name: Apply workload destroy plan
+        if: steps.state.outputs.has_resources == 'true'
+        run: terraform -chdir=infra/envs/dev apply -parallelism=4 -lock-timeout=5m destroy.tfplan
+      - name: Verify workload state has no managed resources
+        id: remaining
+        run: python3 scripts/check-terraform-state.py dev/terraform.tfstate >> "$GITHUB_OUTPUT"
+      - name: Fail if workloads remain
+        if: steps.remaining.outputs.has_resources != 'false'
+        run: exit 1
+      - name: Record workload teardown result
+        run: |
+          printf '### Workload teardown\nNo Terraform-managed workload resources remain.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove local plan and backend cache
+        if: always()
+        run: |
+          rm -f infra/envs/dev/destroy.tfplan
+          rm -rf infra/envs/dev/.terraform
+
+  ecr:
+    name: Destroy ECR and all image versions
+    needs: workloads
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # No environment context: this role trusts the exact main-ref OIDC subject.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Assume ECR-only bootstrap role
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::432649419320:role/ecr-bootstrap-dev
+          role-session-name: github-destroy-ecr-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: '432649419320'
+          audience: sts.amazonaws.com
+          unset-current-credentials: true
+      - name: Inspect ECR state
+        id: state
+        run: python3 scripts/check-terraform-state.py bootstrap/ecr.tfstate >> "$GITHUB_OUTPUT"
+      - name: Terraform init for ECR
+        if: steps.state.outputs.has_resources == 'true'
+        run: terraform -chdir=infra/bootstrap/ecr init -lockfile=readonly
+      - name: Terraform destroy plan for ECR
+        if: steps.state.outputs.has_resources == 'true'
+        run: terraform -chdir=infra/bootstrap/ecr plan -destroy -lock-timeout=5m -out=destroy.tfplan
+      - name: Apply ECR destroy plan
+        if: steps.state.outputs.has_resources == 'true'
+        run: terraform -chdir=infra/bootstrap/ecr apply -lock-timeout=5m destroy.tfplan
+      - name: Verify ECR state has no managed resources
+        id: remaining
+        run: python3 scripts/check-terraform-state.py bootstrap/ecr.tfstate >> "$GITHUB_OUTPUT"
+      - name: Fail if ECR resources remain
+        if: steps.remaining.outputs.has_resources != 'false'
+        run: exit 1
+      - name: Verify repository no longer exists
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          result = subprocess.run([
+              'aws', 'ecr', 'describe-repositories', '--repository-names', 'app-image-dev',
+              '--output', 'json'
+          ], capture_output=True, text=True)
+          if not result.returncode:
+              raise SystemExit('Repository still exists outside the expected Terraform state; inspect/import it before cleanup.')
+          if '(RepositoryNotFoundException)' not in result.stderr:
+              raise SystemExit(result.stderr)
+          PY
+      - name: Record final teardown result
+        run: |
+          printf '### ECR teardown\nRepository and image versions removed.\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf 'Retained: remote state bucket, IAM/OIDC bootstrap resources, runner-token SecureString.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove local plan and backend cache
+        if: always()
+        run: |
+          rm -f infra/bootstrap/ecr/destroy.tfplan
+          rm -rf infra/bootstrap/ecr/.terraform

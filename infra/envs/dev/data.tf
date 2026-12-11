@@ -9,5 +9,6 @@ data "aws_availability_zones" "available" {
 
 # Created by the independent ECR seed workflow before this environment.
 data "aws_ecr_repository" "application" {
-  name = var.repository_name
+  count = var.lookup_ecr_repository ? 1 : 0
+  name  = var.repository_name
 }

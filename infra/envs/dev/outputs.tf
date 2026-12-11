@@ -49,12 +49,12 @@ output "network" {
 
 output "ecr_repository_url" {
   description = "Private image repository used by the local publish script."
-  value       = data.aws_ecr_repository.application.repository_url
+  value       = local.repository_url
 }
 
 output "ecr_repository_arn" {
   description = "Existing ECR repository used by the app and runner instance roles."
-  value       = data.aws_ecr_repository.application.arn
+  value       = local.repository_arn
 }
 
 output "artifacts_bucket_name" {

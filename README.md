@@ -282,7 +282,7 @@ agent installations. The launch template receives the rendered script:
 ```hcl
 user_data = templatefile("${path.module}/../../templates/app-user-data.sh.tftpl", {
   aws_region     = var.aws_region
-  repository_url = data.aws_ecr_repository.application.repository_url
+  repository_url = local.repository_url
 })
 ```
 
@@ -636,3 +636,48 @@ Workload destroy preserves ECR. To delete its images too, destroy
 role and state bucket are retained bootstrap resources. See the bootstrap guide
 for exact commands. This supersedes earlier teardown evidence that counted ECR
 inside the 69-resource workload state.
+
+### Manual hosted-runner teardown
+
+Run **Destroy dev infrastructure** from main after the workflow is committed:
+
+```bash
+gh workflow run destroy.yml --ref main
+```
+
+It runs on GitHub-hosted Ubuntu, so it can delete the private EC2 runner without
+interrupting itself. The workload job uses the existing `terraform-ci-apply-dev`
+OIDC role and `dev` environment. After workload deletion succeeds, the ECR job
+uses `ecr-bootstrap-dev` with the exact main-ref subject. No new IAM role, AWS
+keys, or self-hosted worker are required.
+
+The entire workflow holds the shared `aws-dev-deployment` concurrency group,
+including the gap between its two jobs. The jobs do not declare the same group
+again, avoiding a self-deadlock. Before starting, finish active Terraform applies
+and cancel queued app/infra/rollback/bootstrap runs; a queued apply can otherwise
+recreate resources after teardown, or occupy the mutation group while waiting
+for an offline worker. Concurrency serializes changes; it does not disable other
+workflows or prevent later deployment.
+
+Each job checks its own remote state, skips missing/empty states, makes a saved
+`plan -destroy`, applies exactly that plan, and verifies no managed instances
+remain in that state. AccessDenied or malformed state is a failure, never evidence
+that infrastructure is absent. The workload plan sets
+`lookup_ecr_repository=false` so it can remove remaining workloads even when ECR
+was deleted separately. Normal plans retain the default repository lookup.
+
+ECR is deleted only after workloads succeed. If a workload deletion fails, fix
+its cause and rerun the workflow; native state locks remain enabled. Never use
+`-lock=false` or remove an active lock to force teardown. The repository's absence
+is verified afterward, including when its state was missing. An unmanaged existing
+repository fails verification rather than being deleted without review. Older
+workload states still owning ECR must first complete the documented state handoff.
+
+The current dev configuration deletes RDS without a final snapshot, removes
+artifact/access-log bucket contents and object versions, and force-deletes ECR
+images. This removes all resources owned by the two Terraform roots; it is not an
+account-wide cleanup. It retains the remote state bucket/history, bootstrap IAM
+and OIDC resources, and `/dev/github/runner-token` SecureString for future rebuilds.
+An offline GitHub runner registration may remain and can be removed separately.
+The workflow has been linted and its state checks unit-tested; live teardown via
+this workflow has not yet been run.

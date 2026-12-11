@@ -77,7 +77,13 @@ than overwriting a scanned release.
 ECR now belongs only to `bootstrap/ecr.tfstate` in the existing remote state
 bucket. `infra/envs/dev` reads it through `data.aws_ecr_repository.application`;
 its outputs remain available to older commands. A normal workload destroy now
-preserves the repository and seed image. For complete workload-and-image cleanup:
+preserves the repository and seed image. For automated cleanup use the main-only hosted workflow:
+
+```bash
+gh workflow run destroy.yml --ref main
+```
+
+For manual workload-and-image cleanup:
 
 ```bash
 export AWS_PROFILE=terraform-dev
@@ -87,7 +93,9 @@ terraform -chdir=infra/bootstrap/ecr init -reconfigure -lockfile=readonly
 terraform -chdir=infra/bootstrap/ecr destroy
 ```
 
-Destroy workloads first: they require the repository lookup while planning.
+Destroy workloads first. If ECR is already absent, add
+`-var=lookup_ecr_repository=false` to workload destroy; otherwise keep the normal
+repository lookup.
 ECR's `force_delete = true` removes all versions, so rollback is unavailable after
 this final cleanup. Retain the state bucket and IAM/OIDC bootstrap identities
 until all Terraform work is finished. IAM-role retirement is separate manual

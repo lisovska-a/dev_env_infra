@@ -97,3 +97,9 @@ variable "github_token_parameter_name" {
     error_message = "Use an absolute SSM parameter path."
   }
 }
+
+variable "lookup_ecr_repository" {
+  description = "Validate the seed repository normally; false is for teardown when ECR is already absent."
+  type        = bool
+  default     = true
+}

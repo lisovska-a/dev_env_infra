@@ -347,3 +347,14 @@ runner before private compute exists. It is manual, main-only, uses its dedicate
 delete it. For state handoff, role setup and complete cleanup, see
 [ECR bootstrap](ecr-bootstrap/README.md). Normal app build/deploy/migrate remain
 on private runners; bootstrap building on a hosted runner is an explicit exception.
+
+## Hosted destroy workflow
+
+`destroy.yml` is manual and main-only. Both jobs use hosted runners. Workloads
+are removed with the current CI role/environment first; ECR is removed with the
+ECR-only role and no environment context afterward. Holding `aws-dev-deployment`
+at workflow level prevents overlapping mutation jobs between those two states.
+Do not repeat that group at job level in this workflow. Finish active applies
+and cancel queued delivery runs before teardown; they could recreate resources
+once the shared lock is released. State/lockfiles and IAM/OIDC bootstrap remain.
+See README for deletion scope, repeat-run behavior and the exact dispatch command.

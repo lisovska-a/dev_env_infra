@@ -36,12 +36,12 @@ module "ec2" {
   private_subnet_ids    = [module.network.subnets["app-a"].id, module.network.subnets["app-b"].id]
   app_security_group_id = module.network.app_security_group_id
   target_group_arn      = module.alb.target_group_arn
-  repository_arn        = data.aws_ecr_repository.application.arn
+  repository_arn        = local.repository_arn
   database_secret_arn   = module.db.master_secret_arn
   ami_id                = var.ami_id
   user_data = templatefile("${path.module}/../../templates/app-user-data.sh.tftpl", {
     aws_region     = var.aws_region
-    repository_url = data.aws_ecr_repository.application.repository_url
+    repository_url = local.repository_url
   })
 
   # Bootstrap needs working NAT routes, and targets need an ALB listener/SG rules.
@@ -58,7 +58,7 @@ module "github_runner" {
 
   vpc_id                     = module.network.vpc_id
   private_subnet_ids         = [module.network.subnets["app-a"].id, module.network.subnets["app-b"].id]
-  repository_arn             = data.aws_ecr_repository.application.arn
+  repository_arn             = local.repository_arn
   artifacts_bucket_arn       = module.storage.artifacts_bucket_arn
   github_repository          = var.github_repository
   token_parameter_name       = var.github_token_parameter_name
