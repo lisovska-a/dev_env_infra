@@ -350,10 +350,16 @@ on private runners; bootstrap building on a hosted runner is an explicit excepti
 
 ## Hosted destroy workflow
 
-`destroy.yml` is manual and main-only. Both jobs use hosted runners. Workloads
-are removed with the current CI role/environment first; ECR is removed with the
-ECR-only role and no environment context afterward. Holding `aws-dev-deployment`
-at workflow level prevents overlapping mutation jobs between those two states.
+`destroy.yml` is manual and main-only. Its `apply_destroy` boolean input appears
+as an unchecked **Apply destroy plans** checkbox. By default it runs workload and
+ECR plan jobs, then skips both apply jobs. When checked, both plans must succeed
+before the workload apply runs; ECR apply follows successful workload teardown.
+Saved plans pass between jobs as artifacts retained for one day, only when apply
+is requested. Checking the box authorizes deletion for that run, without another
+approval prompt. All four jobs use hosted runners. Workloads use the current CI
+role/environment; ECR uses the ECR-only role with no environment context.
+Holding `aws-dev-deployment` at workflow level prevents overlapping mutation jobs
+between those two states.
 Do not repeat that group at job level in this workflow. Finish active applies
 and cancel queued delivery runs before teardown; they could recreate resources
 once the shared lock is released. State/lockfiles and IAM/OIDC bootstrap remain.

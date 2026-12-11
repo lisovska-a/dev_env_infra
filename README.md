@@ -642,27 +642,40 @@ inside the 69-resource workload state.
 Run **Destroy dev infrastructure** from main after the workflow is committed:
 
 ```bash
+# Preview only (default): show both destroy plans; skip both applies.
 gh workflow run destroy.yml --ref main
+
+# Plan, then apply both destroy plans.
+gh workflow run destroy.yml --ref main -f apply_destroy=true
 ```
 
+In GitHub Actions, open **Destroy dev infrastructure → Run workflow** and use
+the **Apply destroy plans** checkbox. It defaults to unchecked. Checking it
+authorizes both applies at the start of that run; there is no later approval
+prompt. To review first, run once unchecked and start a new checked run afterward.
+
 It runs on GitHub-hosted Ubuntu, so it can delete the private EC2 runner without
-interrupting itself. The workload job uses the existing `terraform-ci-apply-dev`
-OIDC role and `dev` environment. After workload deletion succeeds, the ECR job
-uses `ecr-bootstrap-dev` with the exact main-ref subject. No new IAM role, AWS
-keys, or self-hosted worker are required.
+interrupting itself. Four jobs run in order: workload plan, ECR plan, workload
+apply, ECR apply. Both plans must succeed before deletion starts. The workload
+jobs use the existing `terraform-ci-apply-dev` OIDC role and `dev` environment;
+ECR jobs use `ecr-bootstrap-dev` with the exact main-ref subject. No new IAM role,
+AWS keys, or self-hosted worker are required.
 
 The entire workflow holds the shared `aws-dev-deployment` concurrency group,
-including the gap between its two jobs. The jobs do not declare the same group
+including the gaps between its four jobs. The jobs do not declare the same group
 again, avoiding a self-deadlock. Before starting, finish active Terraform applies
 and cancel queued app/infra/rollback/bootstrap runs; a queued apply can otherwise
 recreate resources after teardown, or occupy the mutation group while waiting
 for an offline worker. Concurrency serializes changes; it does not disable other
 workflows or prevent later deployment.
 
-Each job checks its own remote state, skips missing/empty states, makes a saved
-`plan -destroy`, applies exactly that plan, and verifies no managed instances
-remain in that state. AccessDenied or malformed state is a failure, never evidence
-that infrastructure is absent. The workload plan sets
+The planning jobs check their own remote state and skip Terraform for missing or
+empty states. Plans appear in the job logs. When apply is selected, saved binary
+plans pass to the apply jobs as run artifacts with one-day retention; each apply
+uses exactly its saved plan, then verifies no managed instances remain in that
+state. Without apply selected, both apply jobs are skipped and binary plans are
+not uploaded. AccessDenied or malformed state is a failure, never evidence that
+infrastructure is absent. The workload plan sets
 `lookup_ecr_repository=false` so it can remove remaining workloads even when ECR
 was deleted separately. Normal plans retain the default repository lookup.
 

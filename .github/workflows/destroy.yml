@@ -2,11 +2,17 @@ name: Destroy dev infrastructure
 
 on:
   workflow_dispatch:
+    inputs:
+      apply_destroy:
+        description: 'Apply destroy plans (delete workloads and all ECR images)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
-# Hold the existing mutation lock across BOTH jobs, not just one Terraform state.
+# Hold the existing mutation lock across all plans and applies for both states.
 # No job-level copy: that would deadlock this workflow against its own lock.
 concurrency:
   group: aws-dev-deployment
@@ -21,17 +27,19 @@ env:
   AWS_PAGER: ''
 
 jobs:
-  workloads:
-    name: Destroy workloads including private runner
+  plan_workloads:
+    name: Plan workload destruction
     if: github.ref == 'refs/heads/main'
     # This controller survives removal of the EC2 runner.
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 30
     environment:
       name: dev
     permissions:
       contents: read
       id-token: write
+    outputs:
+      has_resources: ${{ steps.state.outputs.has_resources }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -71,27 +79,28 @@ jobs:
         run: |
           terraform -chdir=infra/envs/dev plan -destroy -parallelism=4 \
             -var=lookup_ecr_repository=false -lock-timeout=5m -out=destroy.tfplan
-      - name: Apply workload destroy plan
-        if: steps.state.outputs.has_resources == 'true'
-        run: terraform -chdir=infra/envs/dev apply -parallelism=4 -lock-timeout=5m destroy.tfplan
-      - name: Verify workload state has no managed resources
-        id: remaining
-        run: python3 scripts/check-terraform-state.py dev/terraform.tfstate >> "$GITHUB_OUTPUT"
-      - name: Fail if workloads remain
-        if: steps.remaining.outputs.has_resources != 'false'
-        run: exit 1
-      - name: Record workload teardown result
+      - name: Save workload plan for the apply job
+        if: inputs.apply_destroy && steps.state.outputs.has_resources == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: workload-destroy-plan
+          path: infra/envs/dev/destroy.tfplan
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+      - name: Record workload plan result
         run: |
-          printf '### Workload teardown\nNo Terraform-managed workload resources remain.\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '### Workload destroy plan\nManaged instances in state: %s\nApply requested: %s\n' \
+            '${{ steps.state.outputs.managed_count }}' '${{ inputs.apply_destroy }}' >> "$GITHUB_STEP_SUMMARY"
       - name: Remove local plan and backend cache
         if: always()
         run: |
           rm -f infra/envs/dev/destroy.tfplan
           rm -rf infra/envs/dev/.terraform
 
-  ecr:
-    name: Destroy ECR and all image versions
-    needs: workloads
+  plan_ecr:
+    name: Plan ECR destruction
+    needs: plan_workloads
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -99,6 +108,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      has_resources: ${{ steps.state.outputs.has_resources }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -125,8 +136,127 @@ jobs:
       - name: Terraform destroy plan for ECR
         if: steps.state.outputs.has_resources == 'true'
         run: terraform -chdir=infra/bootstrap/ecr plan -destroy -lock-timeout=5m -out=destroy.tfplan
+      - name: Save ECR plan for the apply job
+        if: inputs.apply_destroy && steps.state.outputs.has_resources == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecr-destroy-plan
+          path: infra/bootstrap/ecr/destroy.tfplan
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+      - name: Record ECR plan result
+        run: |
+          printf '### ECR destroy plan\nManaged instances in state: %s\nApply requested: %s\n' \
+            '${{ steps.state.outputs.managed_count }}' '${{ inputs.apply_destroy }}' >> "$GITHUB_STEP_SUMMARY"
+      - name: Explain preview-only run
+        if: ${{ !inputs.apply_destroy }}
+        run: echo 'Preview only. Both apply jobs are skipped because Apply destroy plans was unchecked.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove local plan and backend cache
+        if: always()
+        run: |
+          rm -f infra/bootstrap/ecr/destroy.tfplan
+          rm -rf infra/bootstrap/ecr/.terraform
+
+  apply_workloads:
+    name: Apply workload destroy plan
+    needs: [plan_workloads, plan_ecr]
+    if: github.ref == 'refs/heads/main' && inputs.apply_destroy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment:
+      name: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Assume workload deployment role
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::432649419320:role/terraform-ci-apply-dev
+          role-session-name: github-destroy-apply-${{ github.run_id }}
+          role-duration-seconds: 7200
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: '432649419320'
+          audience: sts.amazonaws.com
+          unset-current-credentials: true
+      - name: Terraform init for workloads
+        if: needs.plan_workloads.outputs.has_resources == 'true'
+        run: |
+          terraform -chdir=infra/envs/dev init -lockfile=readonly \
+            -backend-config=bucket=terraform-state-dev-432649419320 \
+            -backend-config=key=dev/terraform.tfstate \
+            -backend-config=region=us-east-1 \
+            -backend-config=use_lockfile=true
+      - name: Download saved workload plan
+        if: needs.plan_workloads.outputs.has_resources == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: workload-destroy-plan
+          path: infra/envs/dev
+      - name: Apply workload destroy plan
+        if: needs.plan_workloads.outputs.has_resources == 'true'
+        run: terraform -chdir=infra/envs/dev apply -parallelism=4 -lock-timeout=5m destroy.tfplan
+      - name: Verify workload state has no managed resources
+        id: remaining
+        run: python3 scripts/check-terraform-state.py dev/terraform.tfstate >> "$GITHUB_OUTPUT"
+      - name: Fail if workloads remain
+        if: steps.remaining.outputs.has_resources != 'false'
+        run: exit 1
+      - name: Record workload teardown result
+        run: |
+          printf '### Workload teardown\nNo Terraform-managed workload resources remain.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove local plan and backend cache
+        if: always()
+        run: |
+          rm -f infra/envs/dev/destroy.tfplan
+          rm -rf infra/envs/dev/.terraform
+
+  apply_ecr:
+    name: Apply ECR destroy plan
+    needs: [plan_ecr, apply_workloads]
+    if: github.ref == 'refs/heads/main' && inputs.apply_destroy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # No environment context: this role trusts the exact main-ref OIDC subject.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Assume ECR-only bootstrap role
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::432649419320:role/ecr-bootstrap-dev
+          role-session-name: github-destroy-ecr-apply-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: '432649419320'
+          audience: sts.amazonaws.com
+          unset-current-credentials: true
+      - name: Terraform init for ECR
+        if: needs.plan_ecr.outputs.has_resources == 'true'
+        run: terraform -chdir=infra/bootstrap/ecr init -lockfile=readonly
+      - name: Download saved ECR plan
+        if: needs.plan_ecr.outputs.has_resources == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ecr-destroy-plan
+          path: infra/bootstrap/ecr
       - name: Apply ECR destroy plan
-        if: steps.state.outputs.has_resources == 'true'
+        if: needs.plan_ecr.outputs.has_resources == 'true'
         run: terraform -chdir=infra/bootstrap/ecr apply -lock-timeout=5m destroy.tfplan
       - name: Verify ECR state has no managed resources
         id: remaining

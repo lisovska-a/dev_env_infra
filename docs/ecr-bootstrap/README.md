@@ -80,8 +80,15 @@ its outputs remain available to older commands. A normal workload destroy now
 preserves the repository and seed image. For automated cleanup use the main-only hosted workflow:
 
 ```bash
+# Preview both destroy plans without deleting resources.
 gh workflow run destroy.yml --ref main
+
+# Apply both destroy plans, removing workloads before ECR.
+gh workflow run destroy.yml --ref main -f apply_destroy=true
 ```
+
+The equivalent GitHub Actions **Apply destroy plans** checkbox defaults to
+unchecked. Both plans run as separate jobs before any selected applies.
 
 For manual workload-and-image cleanup:
 
