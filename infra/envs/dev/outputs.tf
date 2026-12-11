@@ -34,6 +34,20 @@ output "app_instance_role_arn" {
   value = module.ec2.instance_role_arn
 }
 
+output "ssm_documents" {
+  description = "Terraform-published command documents and their approved default versions."
+  value = {
+    deploy = {
+      name    = aws_ssm_document.deploy_application.name
+      version = aws_ssm_document.deploy_application.default_version
+    }
+    migrate = {
+      name    = aws_ssm_document.migrate_database.name
+      version = aws_ssm_document.migrate_database.default_version
+    }
+  }
+}
+
 output "network" {
   description = "Network IDs and subnet layout for inspection and later workload modules."
   value = {

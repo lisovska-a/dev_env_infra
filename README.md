@@ -152,24 +152,58 @@ Retain the backend while the environment is still managed; don't delete state fi
 
 ## Flask app and ECR
 
-`app/` contains a small Flask app: `/` displays a greeting and `/health` returns
-`{"status":"ok"}`. Gunicorn listens on port 8000. The Dockerfile uses two build
-stages on Python 3.12 / Alpine 3.24 and a non-root runtime user. Alpine package
-updates are applied during the build. One unittest checks both HTTP endpoints.
+`app/` contains **Daylight**, a responsive shared planner. Day/week/month views
+filter tasks by their planned dates. Create, edit, complete and delete tasks;
+choose categories/priorities; search tasks and notes; navigate the calendar; and
+save colourful notes. The initial workspace contains ten sample tasks and three
+notes, inserted once. Removing sample data does not make it reappear.
+
+In AWS, SQLAlchemy/psycopg connects to private RDS PostgreSQL. The container reads
+the RDS-managed secret through boto3 using the EC2 instance profile, caches it in
+memory, and verifies the RDS certificate/hostname. Production refuses to fall back
+to SQLite. `/etc/app-dev/runtime.env` contains connection metadata and the secret
+ARN only, never the password. IMDSv2 remains required; the app's hop limit is two
+so the SDK can obtain credentials through Docker's bridge. This is a shared dev
+workspace with no user accounts or private per-user data.
+
+`/health` reports process liveness independently of RDS. `/ready` checks the DB and
+required task/note columns. After migrations, CI seeds the demo once and checks
+`/ready` before marking a release known-good. Migration `002_daylight_workspace.sql`
+adds task/settings tables and note fields without replacing existing notes.
+
+Gunicorn listens on port 8000. The image remains multi-stage, Python 3.12 / Alpine,
+non-root, and compatible with the read-only filesystem and `/tmp` tmpfs. Assets
+are served locally; there are no frontend package/CDN dependencies.
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r app/requirements.txt
 .venv/bin/python -m unittest discover -s app -p 'test_*.py'
+APP_ENV=local .venv/bin/python app/app.py
+# Open http://127.0.0.1:5000. Local mode uses app/instance/daylight.sqlite3.
 ```
 
 To try the container locally, start Docker Desktop and run:
 
 ```bash
 docker build -t app-dev app
-docker run --rm -p 8000:8000 app-dev
+docker run --rm -p 8000:8000 --read-only --tmpfs /tmp:rw,nosuid,size=64m \
+  -e APP_ENV=local -e DATA_DIR=/tmp/daylight app-dev
 # Open http://localhost:8000 in your browser.
 ```
+
+Local-container demo data is disposable and disappears when that container is
+removed. RDS data persists across application/container/ASG replacement while the
+database exists. Set `SEED_DEMO_DATA=false` in the runtime environment template
+before deploying if you want a fresh empty AWS workspace.
+
+The hosted app-test job starts disposable PostgreSQL 17 and runs the real additive
+migrations plus API persistence checks. For a local disposable test DB whose name
+ends in `_test`, set `TEST_DATABASE_URL=postgresql+psycopg://.../daylight_test` before
+running the tests. Without it, PostgreSQL integration tests are explicitly skipped.
+Apply the updated Terraform configuration/documents first, then run app delivery;
+new runtime metadata, the IMDS hop limit, schema migration and initial demo seeding
+are required before the AWS workspace is usable.
 
 The private `app-image-dev` repository is owned by the separate Terraform root
 `infra/bootstrap/ecr`, with AES256 encryption, immutable version/commit tags,
@@ -496,8 +530,21 @@ built in the dependency stage.
 
 The approved main workflow now deploys the promoted image by digest through SSM.
 Attach `docs/manual-oidc/app-deploy-permissions.json` to `terraform-ci-apply-dev`
-as the inline policy `app-deploy-dev` before running it. See the workflow guide
-for the command and rollback behavior.
+as the inline policy `app-deploy-dev` before running it. It permits our custom
+`app-deploy-dev` and `app-migrate-dev` documents on app-tagged instances rather
+than arbitrary `AWS-RunShellScript` commands. Terraform publishes these documents
+from `infra/envs/dev/ssm.tf`; app delivery invokes their approved default versions,
+pinned to numeric versions per execution. The document embeds the deployment
+script, so the runner passes only the image digest. Migration passes SQL data to
+the separate document; DB connection metadata is fixed by Terraform and its
+password is fetched on the backend.
+
+The one-time IAM setup also requires the scoped **customer-managed**
+`ssm-document-management-dev` policy on the CI and human Terraform roles. Publish
+the Terraform documents before enabling the updated app callers. See
+[SSM document ownership and first rollout](docs/terraform-workflow.md#deploy-the-promoted-image-through-ssm)
+for the exact policy commands and rollout order. These changes have been checked
+locally; the documents and updated IAM policies have not yet been applied to AWS.
 
 ### Separate app and infrastructure pipelines
 
@@ -536,8 +583,10 @@ small `notes` table. The migration command creates `appdb` if absent and maintai
 with a PostgreSQL advisory lock, commits DDL and ledger entries together, skips
 already-applied files, and rejects edits to applied files. Never edit or delete an
 applied migration: add a new file. Use additive, backward-compatible SQL so older
-application versions keep working after rollback. The first version of the app
-still does not read/write notes; this job proves the schema lifecycle.
+application versions keep working after rollback. Daylight reads/writes the tasks
+and notes created by these additive migrations. The migration document then runs
+the container's `flask seed-demo` command, which records a one-time marker and
+does not overwrite or restore existing user data.
 
 We chose a small Python/SQL migration runner rather than a Terraform PostgreSQL
 provider: schema deployment stays in app delivery, Terraform does not need DB

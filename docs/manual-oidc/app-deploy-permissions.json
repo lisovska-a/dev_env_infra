@@ -3,8 +3,14 @@
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": "ssm:SendCommand",
-      "Resource": "arn:aws:ssm:us-east-1::document/AWS-RunShellScript"
+      "Action": [
+        "ssm:SendCommand",
+        "ssm:DescribeDocument"
+      ],
+      "Resource": [
+        "arn:aws:ssm:us-east-1:432649419320:document/app-deploy-dev",
+        "arn:aws:ssm:us-east-1:432649419320:document/app-migrate-dev"
+      ]
     },
     {
       "Effect": "Allow",

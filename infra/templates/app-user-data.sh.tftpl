@@ -24,7 +24,7 @@ else
   snap start --enable amazon-ssm-agent
 fi
 
-apt-get install -y docker.io unzip
+apt-get install -y docker.io unzip python3
 systemctl enable --now docker
 
 # Install CLI v2 independently of distro package availability.
@@ -47,7 +47,15 @@ docker logout "$REGISTRY"
 if docker container inspect app-dev >/dev/null 2>&1; then
   docker rm --force app-dev
 fi
+# These values contain no password or AWS keys.
+install -d -m 0750 /etc/app-dev
+cat > /etc/app-dev/runtime.env <<'APP_RUNTIME_ENV'
+${runtime_environment}
+APP_RUNTIME_ENV
+chmod 0600 /etc/app-dev/runtime.env
+
 docker run --detach --name app-dev --restart unless-stopped \
+  --env-file /etc/app-dev/runtime.env \
   --publish 8000:8000 \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --cap-drop ALL --security-opt no-new-privileges=true \

@@ -3,7 +3,6 @@
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import time
@@ -44,16 +43,20 @@ def main():
         if time.monotonic() >= deadline:
             raise TimeoutError('App ASG/SSM did not become ready within 20 minutes')
         time.sleep(10)
-    script = Path(__file__).with_name('deploy-app.sh').read_text()
-    command = 'bash -s -- ' + shlex.quote(image) + " us-east-1 <<'APP_DEPLOY_SCRIPT'\n" + script + '\nAPP_DEPLOY_SCRIPT'
+    document_name = 'app-deploy-dev'
+    document = aws('ssm', 'describe-document', '--name', document_name,
+                   '--document-version', '$DEFAULT')['Document']
+    version = document['DocumentVersion']
     response = aws('ssm', 'send-command', '--instance-ids', ready[0],
-                   '--document-name', 'AWS-RunShellScript', '--timeout-seconds', '120',
-                   '--parameters', json.dumps({'commands': [command], 'executionTimeout': ['900']}),
+                   '--document-name', document_name, '--document-version', version,
+                   '--timeout-seconds', '120',
+                   '--parameters', json.dumps({'ImageUri': [image]}),
                    '--comment', 'Deploy scanned app image by digest')
     command_id = response['Command']['CommandId']
     result_path = Path(sys.argv[1]).with_name('deployment.json')
     result = {'instance_id': ready[0], 'command_id': command_id,
-              'image_uri': image, 'status': 'Pending'}
+              'image_uri': image, 'document_name': document_name,
+              'document_version': version, 'status': 'Pending'}
     result_path.write_text(json.dumps(result, indent=2) + '\n')
     print(f'SSM command {command_id} on {ready[0]}', flush=True)
     deadline = time.monotonic() + 1080
@@ -76,7 +79,8 @@ def main():
             if os.environ.get('GITHUB_STEP_SUMMARY'):
                 with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
                     summary.write(f'\n### SSM deployment\nInstance: `{ready[0]}`\n\n'
-                                  f'Command: `{command_id}`\n\nImage: `{image}`\n')
+                                  f'Command: `{command_id}`\n\n'
+                                  f'Document: `{document_name}` version `{version}`\n\nImage: `{image}`\n')
             return
         time.sleep(5)
     result['status'] = 'PollingTimedOut'

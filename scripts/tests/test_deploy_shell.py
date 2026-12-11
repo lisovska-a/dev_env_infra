@@ -23,11 +23,11 @@ elif command == 'docker':
     if args[:1] == ['--config']:
         args = args[2:]
     if args[:2] == ['image', 'inspect']:
-        print('sha256:new')
+        print(json.dumps([{'Id': 'sha256:new'}]))
     elif args[:2] == ['container', 'inspect']:
         exit_code = 0 if args[-1] in state else 1
     elif args[0] == 'inspect':
-        print(state['app-dev']['image'])
+        print(json.dumps([{'Image': state['app-dev']['image']}]))
     elif args[0] == 'stop':
         state[args[1]]['running'] = False
     elif args[0] == 'rename':
@@ -61,6 +61,8 @@ class DeployShellTest(unittest.TestCase):
                 script = Path(__file__).parents[1].joinpath('deploy-app.sh').read_text()
                 # The only host path redirected is the lock; Docker/cloud-init are fakes.
                 script = script.replace('/var/lock/app-dev-deploy.lock', str(root / 'deploy.lock'))
+                script = script.replace('/etc/app-dev/runtime.env', str(root / 'runtime.env'))
+                (root / 'runtime.env').write_text('APP_ENV=production\nDB_HOST=database.example\n')
                 env = {**os.environ, 'PATH': f"{root}:{os.environ['PATH']}", 'HOST_STATE': str(state)}
                 if failure:
                     env[failure] = '1'

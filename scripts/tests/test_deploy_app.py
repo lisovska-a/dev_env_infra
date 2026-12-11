@@ -16,12 +16,14 @@ class DeployTest(unittest.TestCase):
         for status, code in [('Success', 0), ('Failed', 1)]:
             with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
                 promotion = Path(folder) / 'promotion.json'
-                promotion.write_text(json.dumps({'image_uri': 'repo@sha256:example'}))
+                image = '432649419320.dkr.ecr.us-east-1.amazonaws.com/app-image-dev@sha256:' + 'a' * 64
+                promotion.write_text(json.dumps({'image_uri': image}))
                 replies = [
                     {'AutoScalingGroups': [{'DesiredCapacity': 1, 'Instances': [
                         {'InstanceId': 'i-app', 'LifecycleState': 'InService', 'HealthStatus': 'Healthy'}]}]},
                     {'InstanceRefreshes': []},
                     {'InstanceInformationList': [{'PingStatus': 'Online'}]},
+                    {'Document': {'DocumentVersion': '3'}},
                     {'Command': {'CommandId': 'command-1'}},
                     RuntimeError('InvocationDoesNotExist'),
                     {'Status': status, 'ResponseCode': code},
@@ -34,6 +36,11 @@ class DeployTest(unittest.TestCase):
                             deploy.main()
                     else:
                         deploy.main()
-                    sent = aws.call_args_list[3].args
+                    sent = aws.call_args_list[4].args
                     self.assertIn('i-app', sent)
-                    self.assertIn('AWS-RunShellScript', sent)
+                    self.assertIn('app-deploy-dev', sent)
+                    self.assertEqual(sent[sent.index('--document-version') + 1], '3')
+                    self.assertEqual(json.loads(sent[sent.index('--parameters') + 1]), {'ImageUri': [image]})
+                    metadata = json.loads(promotion.with_name('deployment.json').read_text())
+                    self.assertEqual(metadata['document_version'], '3')
+                    self.assertEqual(metadata['status'], status)

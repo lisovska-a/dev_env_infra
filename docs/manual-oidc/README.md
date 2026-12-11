@@ -79,6 +79,19 @@ The workflow already references these exact role ARNs; no workflow change is nee
 The manually-managed IAM roles do not need access to any bootstrap state path.
 The regular state remains `dev/terraform.tfstate` in the existing S3 bucket.
 
+## Application command documents
+
+`app-deploy-permissions.json` is the replacement `app-deploy-dev` inline policy:
+it permits only our `app-deploy-dev` and `app-migrate-dev` documents and app-tagged
+instances. The documents themselves are managed by the workload Terraform root.
+Attach `ssm-document-management.json` as a separate **customer-managed policy**
+to the CI and human Terraform deployment roles for document create/read/update/
+delete/tag operations. Do not add it as another inline policy: the human role's
+existing inline policies are close to the combined size limit. Neither JSON
+contains secret values. See the
+[first rollout instructions](../terraform-workflow.md#first-rollout-of-the-documents)
+before updating callers; the live IAM policies are not changed by editing JSON.
+
 ## Removed bootstrap and cleanup
 
 The Terraform root for CI roles, its extra backend configuration, temporary IAM

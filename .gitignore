@@ -54,5 +54,7 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 .build/
+app/instance/
+/instance/
 
 # Commit .terraform.lock.hcl and the safe *.example configuration files.

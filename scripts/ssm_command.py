@@ -12,12 +12,15 @@ def aws(*args):
     return json.loads(result.stdout)
 
 
-def run_command(instance, command):
+def run_command(instance, document_name, parameters):
+    document = aws('ssm', 'describe-document', '--name', document_name,
+                   '--document-version', '$DEFAULT')['Document']
+    version = document['DocumentVersion']
     response = aws('ssm', 'send-command', '--instance-ids', instance,
-                   '--document-name', 'AWS-RunShellScript', '--timeout-seconds', '120',
-                   '--parameters', json.dumps({'commands': [command], 'executionTimeout': ['900']}))
+                   '--document-name', document_name, '--document-version', version,
+                   '--timeout-seconds', '120', '--parameters', json.dumps(parameters))
     command_id = response['Command']['CommandId']
-    print(f'SSM command: {command_id}', flush=True)
+    print(f'SSM command: {command_id}; document: {document_name} version {version}', flush=True)
     deadline = time.monotonic() + 1080
     while time.monotonic() < deadline:
         try:

@@ -260,21 +260,109 @@ from an empty registry before promotion at the end of the first full apply.
 
 ## Deploy the promoted image through SSM
 
-Before running this workflow, attach the additional inline policy using an IAM
-identity allowed to update the CI role (the CI role cannot update itself):
+Terraform owns the private, regional `app-deploy-dev` and `app-migrate-dev`
+Command documents in `infra/envs/dev/ssm.tf`. Their content is reviewed in Git and
+published by the infrastructure workflow. Publishing a document does not execute
+it. The app/rollback workflows invoke the published deployment document; the
+migration job invokes the migration document. Find them in AWS Systems Manager
+under **Documents → Owned by me**, in `us-east-1`.
+
+The documents use schema 2.2, Linux preconditions and `ENV_VAR` string parameters.
+The image parameter accepts only a digest in our configured ECR repository.
+Document code is fixed by Terraform: there is no caller-supplied `commands`
+parameter. The migration document embeds the RDS endpoint and secret ARN from
+Terraform; the caller supplies only the image digest and base64-encoded SQL map.
+Base64 is transport encoding, not encryption; no password is in either document.
+The deployment document also writes the non-secret `/etc/app-dev/runtime.env`
+metadata and passes it to Docker. The application retrieves its own RDS password
+in memory using its instance profile; it is never included in that env file.
+An up-to-date SSM Agent supporting `ENV_VAR` interpolation is required (at least
+3.3.2746.0); the earlier verified agent 3.3.4793.0 supports it.
+
+Cloud-init still installs/starts SSM, Docker, AWS CLI and Python 3 and starts the
+initial app. That lets new ASG instances become managed and serve the app without waiting
+for a delivery job. The SSM document cannot install its own missing agent.
+Instances need their SSM instance profile and HTTPS connectivity to SSM via NAT
+or interface endpoints. The existing app role supplies ECR pull and DB-secret
+read access; callers do not pass AWS credentials or passwords.
+
+### First rollout of the documents
+
+Use an IAM administrator identity for the following one-time policy setup. The
+existing CI role cannot update its own permissions. Create a **customer-managed**
+document-management policy: the human deployment role is already close to IAM's
+combined inline-policy size limit, so do not append this JSON as another inline
+policy. This policy manages exactly our two documents; it does not allow sharing
+documents publicly or sending commands.
 
 ```bash
+aws iam create-policy \
+  --policy-name ssm-document-management-dev \
+  --policy-document file://docs/manual-oidc/ssm-document-management.json
+
+aws iam attach-role-policy \
+  --role-name terraform-ci-apply-dev \
+  --policy-arn arn:aws:iam::432649419320:policy/ssm-document-management-dev
+
+aws iam attach-role-policy \
+  --role-name terraform-deploy-dev \
+  --policy-arn arn:aws:iam::432649419320:policy/ssm-document-management-dev
+
+```
+
+If the managed policy already exists, inspect it and update its default policy
+version as needed instead of recreating it. The updated `app-deploy-dev` inline
+policy allows `SendCommand` and `DescribeDocument` only for the two custom document
+ARNs, and command targets must carry the app's Name/Environment/Project tags.
+Remove any older attached policy that still grants generic `AWS-RunShellScript`
+execution. The infrastructure and app jobs currently share the CI role; separate
+app-only and infrastructure roles would further restrict who can edit documents.
+
+Deploy in two steps: first publish the document resources through the Terraform
+workflow, then activate/run the updated app callers. For the first rollout, pause
+app/rollback delivery and finish any in-flight runs before changing permissions.
+Disable these workflows before merging the document/caller changes, publish the
+documents through the infrastructure workflow, then replace the command policy
+and re-enable delivery:
+
+```bash
+gh workflow disable app.yml
+gh workflow disable rollback.yml
+# Merge the document/caller changes and wait for their Terraform apply.
+# If no infrastructure run was triggered, dispatch it explicitly:
+gh workflow run terraform.yml --ref main
+
+# After the Terraform apply succeeds, use the IAM administrator identity:
 aws iam put-role-policy \
-  --profile bootstrap \
   --role-name terraform-ci-apply-dev \
   --policy-name app-deploy-dev \
   --policy-document file://docs/manual-oidc/app-deploy-permissions.json
+
+gh workflow enable app.yml
+gh workflow enable rollback.yml
+gh workflow run app.yml --ref main
 ```
+
+Replace the existing `app-deploy-dev` policy rather than adding another copy of
+its old generic allow. App delivery must wait until Terraform finishes. Later,
+changes to `deploy-app.sh`, `migrate-db-remote.py` or the document templates also
+require an infrastructure apply before app delivery. These embedded script paths
+now trigger the Terraform workflow. SQL-only additions remain app changes and
+do not require a document update. Do not rely on independently triggered Terraform
+and app workflows executing in any particular order.
+
+Terraform creates a new document version on content updates and promotes it to
+the default. Each caller resolves that default to a numeric version and sends
+that specific version. Deployment metadata records the document name/version
+alongside the image digest for later inspection. Updating a document changes
+future executions; it does not run a deployment or change the image by itself.
+The workload destroy also deletes these documents. Their IAM management policy
+is retained with the other bootstrap identities.
 
 The workflow calls `scripts/deploy-app.py` after promotion. It waits up to 20
 minutes for an app ASG refresh to finish and the single healthy instance to be
-online in SSM. It sends `scripts/deploy-app.sh` through AWS-RunShellScript, then
-waits for command completion. Only app-tagged instances are allowed targets.
+online in SSM. It invokes `app-deploy-dev` with the immutable image URI, then waits
+for command completion. Only app-tagged instances are allowed targets.
 The GitHub worker sends the command; the app instance uses its own instance role
 to pull the image. No SSH or stored AWS keys are needed.
 
@@ -293,7 +381,8 @@ that tag back; inspect the previous release before replacing instances after a
 failure. This is container rollback, not a persistent release rollback.
 
 The `app-deployment` workflow artifact retains the instance ID, SSM command ID,
-image URI and final command status for 30 days. If polling times out, its status
+document name and numeric version, image URI and final command status for 30 days.
+If polling times out, its status
 is `PollingTimedOut`; inspect that command in SSM before retrying because the
 remote command may still be running. Successful commands are also linked by ID
 in the job summary. Local tests exercise successful replacement and restoration
@@ -324,6 +413,10 @@ App delivery now has a separate main-only `migrate` job after deployment. It
 explicitly downloads the deployment and promotion artifacts, invokes SSM on the
 same backend instance, verifies that it still runs the deployed digest, then
 executes numbered SQL migrations. The backend alone reads the RDS managed secret.
+After the schema is ready, the document runs `flask seed-demo` inside the deployed
+container. A transactional marker makes sample-data insertion a one-time action.
+The final mark-good check uses `/ready` to verify DB access/schema; deployment and
+ALB instance liveness continue to use `/health` so migrations can run after boot.
 Apply the new backend IAM policy through Terraform before running this job.
 After migrations and health succeed, an immutable `deployed-v1.N` ECR marker
 records that the release passed. An unsuccessful release is not marked.

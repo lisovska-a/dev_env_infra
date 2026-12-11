@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f5f0">
+  <meta name="description" content="Daylight — a little focus for your day, week and month. Tasks, notes, and room to breathe.">
+  <title>Daylight — room for what matters</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
+    <symbol id="i-week" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18m-13 4h2m4 0h2"/></symbol>
+    <symbol id="i-month" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M7 2v4m10-4v4M3 10h18m-14 4h1m4 0h1m4 0h1m-11 4h1m4 0h1m4 0h1"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M14 3H6a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h8l7-7V6a3 3 0 0 0-3-3h-4Zm0 18v-7h7M7 8h9m-9 4h5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-4-4L5 15l-1 5Z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+    <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M20 3C5 2 1 9 6 15c6 5 13 1 14-12ZM4 21 15 10"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+  </svg>
+  <a class="skip-link" href="#main">Skip to workspace</a>
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="Daylight home"><span class="brand-mark"><svg class="icon"><use href="#i-sun"/></svg></span><span>daylight<span class="brand-dot">.</span></span></a>
+    <div class="workspace-label"><span class="workspace-avatar">D</span><span>My little workspace<small>A fresh start, every day</small></span></div>
+    <p class="nav-label">MAKE SOME SPACE</p>
+    <nav class="main-nav" aria-label="Workspace">
+      <button class="nav-item active" data-nav-view="day" aria-current="page"><svg class="icon"><use href="#i-sun"/></svg><span>My day</span><span class="nav-count" id="count-day">—</span></button>
+      <button class="nav-item" data-nav-view="week"><svg class="icon"><use href="#i-week"/></svg><span>This week</span><span class="nav-count" id="count-week">—</span></button>
+      <button class="nav-item" data-nav-view="month"><svg class="icon"><use href="#i-month"/></svg><span>This month</span><span class="nav-count" id="count-month">—</span></button>
+      <button class="nav-item" data-nav-view="notes"><svg class="icon"><use href="#i-note"/></svg><span>My notes</span><span class="nav-count" id="count-notes">—</span></button>
+    </nav>
+    <div class="sidebar-bottom"><div class="small-plant"><svg class="icon"><use href="#i-leaf"/></svg></div><p>A little progress.<br>A little more peace.</p><span class="demo-label"><span></span> Shared demo workspace</span></div>
+  </aside>
+
+  <main id="main" class="main-shell">
+    <header class="topbar"><span class="topbar-breadcrumb">Your workspace <span>/</span> <strong id="breadcrumb">My day</strong></span><label class="search-box"><svg class="icon"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Find a task or a thought…" maxlength="180" aria-label="Search tasks and notes"><kbd>/</kbd></label><span class="profile-avatar" aria-label="Shared workspace">D</span></header>
+    <section class="welcome" aria-labelledby="welcome-title">
+      <div><p class="eyebrow" id="display-date">A LITTLE FOCUS, EVERY DAY</p><h1 id="welcome-title">Room for what <span>matters.</span></h1><p class="welcome-copy">Gather your thoughts. Pick your priorities. Find your own pace.</p><span class="welcome-tag"><svg class="icon"><use href="#i-leaf"/></svg> Small steps count, too.</span></div>
+      <svg class="welcome-art" viewBox="0 0 280 160" aria-hidden="true"><path d="M15 130c40-23 58 22 101 2s69-25 136 0" fill="none" stroke="#b7c4a8" stroke-width="2"/><path d="M40 137c24-12 37-7 54-2m91 8 57-8" fill="none" stroke="#c8cbb8" stroke-width="2"/><g fill="none" stroke="#b9a46b" stroke-width="2" stroke-linecap="round"><circle cx="181" cy="65" r="27" fill="#eeddb4" stroke="none"/><path d="M181 21v-9m0 106v-9m-44-44h-9m106 0h-9m-75-31-7-7m76 76-7-7m-62 0-7 7m76-76-7 7"/></g><path d="M75 134V81m0 24c-27 0-34-18-32-30 21 0 32 10 32 30Zm0 14c27 0 36-18 34-32-23 0-34 13-34 32Z" fill="#8aab8e" stroke="#6c9275" stroke-width="1.5"/><path d="M65 130h23l-3 21H68Z" fill="#d3b29b"/><path d="M119 136c4-10 18-18 28-15m-16 20 17-15" fill="none" stroke="#99ad83" stroke-width="2" stroke-linecap="round"/></svg>
+    </section>
+
+    <div class="error-banner" id="error-banner" role="alert" hidden><span>We couldn't open your workspace. Please try again.</span><button class="text-button" id="retry">Try again</button></div>
+    <section class="stats" aria-label="Workspace overview">
+      <div class="stat-card"><span class="stat-symbol sage"><svg class="icon"><use href="#i-grid"/></svg></span><div><span class="stat-number" id="stat-active">—</span><span class="stat-label">Things to do</span></div><span class="stat-caption">a little focus</span></div>
+      <div class="stat-card"><span class="stat-symbol peach"><svg class="icon"><use href="#i-check"/></svg></span><div><span class="stat-number" id="stat-done">—</span><span class="stat-label">Already done</span></div><span class="stat-caption">look at you go</span></div>
+      <div class="stat-card"><span class="stat-symbol lavender"><svg class="icon"><use href="#i-note"/></svg></span><div><span class="stat-number" id="stat-notes">—</span><span class="stat-label">Little notes</span></div><span class="stat-caption">thoughts, collected</span></div>
+    </section>
+
+    <div class="workspace-grid" id="planner-page">
+      <section class="planner" aria-labelledby="period-label">
+        <div class="planner-heading"><div><p class="eyebrow">ONE THING AT A TIME</p><h2 id="period-label">My day</h2></div><button class="primary-button" id="add-task"><svg class="icon"><use href="#i-plus"/></svg> New task</button></div>
+        <div class="planner-toolbar"><div class="segmented" aria-label="Planning period"><button class="selected" data-view="day" aria-pressed="true">Day</button><button data-view="week" aria-pressed="false">Week</button><button data-view="month" aria-pressed="false">Month</button></div><div class="date-navigation"><button class="icon-button" id="date-prev" aria-label="Previous period"><svg class="icon rotate"><use href="#i-chevron"/></svg></button><span id="period-detail">Your plans</span><button class="icon-button" id="date-next" aria-label="Next period"><svg class="icon"><use href="#i-chevron"/></svg></button><button class="today-button" id="date-today">Today</button></div></div>
+        <div class="task-filters" aria-label="Task categories"><button class="filter selected" data-category="all" aria-pressed="true">All tasks</button><button class="filter" data-category="work" aria-pressed="false"><span class="category-dot work"></span> Work</button><button class="filter" data-category="personal" aria-pressed="false"><span class="category-dot personal"></span> Personal</button><button class="filter" data-category="wellbeing" aria-pressed="false"><span class="category-dot wellbeing"></span> Wellbeing</button></div>
+        <div class="list-heading"><span>TO DO <span id="pending-count">—</span></span><span id="task-caption">A little progress is still progress</span></div>
+        <div id="task-list" class="task-list" aria-live="polite"><p class="loading-state">Making a little space for your plans…</p></div>
+        <form class="quick-add" id="quick-add"><svg class="icon"><use href="#i-plus"/></svg><input name="title" aria-label="Quick add task" placeholder="What's one thing you'd like to do?" maxlength="180" required><button type="submit" aria-label="Add task"><svg class="icon"><use href="#i-arrow"/></svg></button></form>
+        <details class="completed-section" id="completed-section"><summary><svg class="icon"><use href="#i-chevron"/></svg> Completed <span id="completed-count">0</span></summary><div id="completed-list" class="task-list"></div></details>
+        <div class="progress-summary"><span id="progress-caption">Your progress, at your pace</span><progress id="task-progress" value="0" max="100" aria-label="Tasks completed"></progress><strong id="progress-percent">0%</strong></div>
+      </section>
+      <aside class="right-column">
+        <section class="calendar-card" aria-label="Calendar"><div class="section-heading"><h3 id="calendar-title">This month</h3><span class="calendar-icon"><svg class="icon"><use href="#i-month"/></svg></span></div><div class="calendar-weekdays" aria-hidden="true"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div><div class="calendar-days" id="calendar-days"></div><p class="calendar-hint"><span></span> A little something planned</p></section>
+        <section class="notes-aside" aria-labelledby="notes-aside-title"><div class="section-heading"><h3 id="notes-aside-title">A place for thoughts</h3><button class="icon-button" id="add-note" aria-label="Create a note"><svg class="icon"><use href="#i-plus"/></svg></button></div><div id="aside-notes" class="note-stack"></div><button class="all-notes text-button" id="show-notes">All my notes <svg class="icon"><use href="#i-arrow"/></svg></button></section>
+      </aside>
+    </div>
+    <section class="notes-page" id="notes-page" aria-labelledby="notes-page-title" hidden><div class="planner-heading"><div><p class="eyebrow">THOUGHTS, COLLECTED</p><h2 id="notes-page-title">My little notes</h2><p class="muted">Ideas, reminders, and things you don't want to forget.</p></div><button class="primary-button" id="add-note-page"><svg class="icon"><use href="#i-plus"/></svg> New note</button></div><div class="notes-grid" id="notes-grid"></div></section>
+    <footer class="page-footer"><svg class="icon"><use href="#i-sun"/></svg><span>Less rush. More room.</span><span>Made for a little more daylight.</span></footer>
+  </main>
+
+  <dialog id="task-dialog" aria-labelledby="task-dialog-title"><form id="task-form"><div class="dialog-heading"><div><p class="eyebrow">MAKE A LITTLE PLAN</p><h2 id="task-dialog-title">One thing at a time.</h2></div><button class="icon-button" type="button" data-close="task-dialog" aria-label="Close task"><svg class="icon"><use href="#i-close"/></svg></button></div><input type="hidden" name="id"><label>What would you like to do?<input name="title" placeholder="Something worth making time for…" maxlength="180" required autofocus></label><label>A little more detail <span class="optional">optional</span><textarea name="description" rows="3" maxlength="1000" placeholder="A reminder, a first step, a little context."></textarea></label><div class="form-row"><label>Make time on<input name="due_date" type="date" required></label><label>Category<select name="category"><option value="work">Work</option><option value="personal">Personal</option><option value="wellbeing">Wellbeing</option></select></label><label>Priority<select name="priority"><option value="low">Low · whenever</option><option value="medium" selected>Medium · soon</option><option value="high">High · a priority</option></select></label></div><p class="form-error" role="alert" hidden></p><div class="dialog-actions"><button class="secondary-button" type="button" data-close="task-dialog">Not now</button><button class="primary-button" type="submit">Save task <svg class="icon"><use href="#i-check"/></svg></button></div></form></dialog>
+  <dialog id="note-dialog" aria-labelledby="note-dialog-title"><form id="note-form"><div class="dialog-heading"><div><p class="eyebrow">LET YOUR THOUGHTS LAND</p><h2 id="note-dialog-title">A little note.</h2></div><button class="icon-button" type="button" data-close="note-dialog" aria-label="Close note"><svg class="icon"><use href="#i-close"/></svg></button></div><input type="hidden" name="id"><label>Give it a title<input name="title" placeholder="A thought worth keeping…" maxlength="100" required autofocus></label><label>Your note<textarea name="body" rows="6" maxlength="3000" placeholder="No need to make it perfect. Just get it down." required></textarea></label><fieldset class="note-colors"><legend>A little colour</legend><label class="color-choice sage"><input type="radio" name="color" value="sage" checked><span>Sage</span></label><label class="color-choice peach"><input type="radio" name="color" value="peach"><span>Peach</span></label><label class="color-choice lavender"><input type="radio" name="color" value="lavender"><span>Lavender</span></label><label class="color-choice butter"><input type="radio" name="color" value="butter"><span>Butter</span></label></fieldset><p class="form-error" role="alert" hidden></p><div class="dialog-actions"><button class="secondary-button" type="button" data-close="note-dialog">Not now</button><button class="primary-button" type="submit">Save note <svg class="icon"><use href="#i-check"/></svg></button></div></form></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <template id="task-template"><article class="task-row"><label class="task-checkbox"><input type="checkbox"><span><svg class="icon"><use href="#i-check"/></svg></span></label><div class="task-content"><button class="task-title" type="button"></button><p class="task-description"></p><div class="task-meta"><span class="task-category"></span><span class="task-date"></span></div></div><span class="priority-badge"></span><div class="task-actions"><button class="icon-button task-edit" aria-label="Edit task"><svg class="icon"><use href="#i-edit"/></svg></button><button class="icon-button task-delete" aria-label="Delete task"><svg class="icon"><use href="#i-trash"/></svg></button></div></article></template>
+  <template id="note-template"><article class="note-card"><button class="note-open" type="button"><span class="note-decoration"><svg class="icon"><use href="#i-note"/></svg></span><h3></h3><p></p></button><div class="note-footer"><span></span><button class="icon-button note-delete" aria-label="Delete note"><svg class="icon"><use href="#i-trash"/></svg></button></div></article></template>
+</body>
+</html>

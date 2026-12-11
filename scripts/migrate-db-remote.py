@@ -59,7 +59,10 @@ def migrate(config):
 
 if __name__ == '__main__':
     try:
-        migrate(json.loads(base64.b64decode(sys.argv[1])))
+        # Connection metadata is embedded in the Terraform-managed document.
+        config = json.loads(base64.b64decode(sys.argv[2], validate=True))
+        config['migrations'] = json.loads(base64.b64decode(sys.argv[1], validate=True))
+        migrate(config)
     except Exception as error:
         # Connection errors may contain connection details; don't log credentials.
         print(f'Migration failed ({type(error).__name__}); check DB access and migration SQL.', file=sys.stderr)

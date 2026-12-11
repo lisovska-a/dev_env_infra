@@ -36,9 +36,9 @@ def tag_image(image, tag):
             '--image-manifest', f'file://{manifest}')
 
 
-def health():
+def health(path='/health'):
     lb = aws('elbv2', 'describe-load-balancers', '--names', 'alb-dev')['LoadBalancers'][0]
-    url = f"http://{lb['DNSName']}/health"
+    url = f"http://{lb['DNSName']}{path}"
     subprocess.run(['curl', '--fail', '--show-error', '--retry', '12', '--retry-all-errors',
                     '--retry-delay', '5', '--max-time', '10', url], check=True)
 
@@ -88,7 +88,7 @@ def main():
         metadata = json.loads(Path(sys.argv[2]).read_text())
         if not re.fullmatch(r'v1\.\d+', metadata['version']):
             raise ValueError('Invalid release version')
-        health()
+        health('/ready')
         mark_good(metadata)
     else:
         if not re.fullmatch(r'v1\.\d+', sys.argv[2]):

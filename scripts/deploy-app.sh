@@ -11,6 +11,8 @@ if ! cloud-init status --wait; then
 fi
 command -v aws
 command -v docker
+command -v python3
+[[ -r /etc/app-dev/runtime.env ]] || { echo 'Runtime database configuration is missing; publish the updated Terraform document first.' >&2; exit 1; }
 systemctl is-active --quiet docker
 exec 9>/var/lock/app-dev-deploy.lock
 flock -w 60 9
@@ -19,7 +21,8 @@ trap 'rm -rf "$CONFIG"' EXIT
 aws ecr get-login-password --region "$REGION" |
   docker --config "$CONFIG" login --username AWS --password-stdin "${IMAGE%%/*}"
 docker --config "$CONFIG" pull "$IMAGE"
-EXPECTED=$(docker image inspect --format '{{.Id}}' "$IMAGE")
+# Parse JSON so Docker templates cannot be mistaken for SSM parameters.
+EXPECTED=$(docker image inspect "$IMAGE" | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["Id"])')
 # Preserve the old container, including its exact settings, until health passes.
 docker container inspect app-dev-previous >/dev/null 2>&1 && {
   echo 'Previous rollback container exists; inspect it before retrying.' >&2
@@ -43,13 +46,14 @@ rollback() {
 trap 'rollback; rm -rf "$CONFIG"' ERR
 
 docker run --detach --name app-dev --restart unless-stopped \
+  --env-file /etc/app-dev/runtime.env \
   --publish 8000:8000 \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --cap-drop ALL --security-opt no-new-privileges=true \
   --log-opt max-size=10m --log-opt max-file=3 "$IMAGE"
 curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 2 \
   --max-time 3 http://127.0.0.1:8000/health
-[[ "$(docker inspect --format '{{.Image}}' app-dev)" == "$EXPECTED" ]]
+[[ "$(docker inspect app-dev | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["Image"])')" == "$EXPECTED" ]]
 trap - ERR
 if "$HAD_PREVIOUS"; then docker rm app-dev-previous; fi
 printf '\nDeployed %s\n' "$IMAGE"

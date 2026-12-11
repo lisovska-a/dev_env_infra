@@ -1,4 +1,9 @@
 *
 !app.py
+!database.py
+!templates/
+!templates/**
+!static/
+!static/**
 !requirements.txt
 !Dockerfile

@@ -20,9 +20,10 @@ resource "aws_launch_template" "application" {
   }
 
   metadata_options {
-    http_endpoint               = "enabled"
-    http_tokens                 = "required"
-    http_put_response_hop_limit = 1
+    http_endpoint = "enabled"
+    http_tokens   = "required"
+    # Docker's bridge adds a network hop; the AWS SDK needs instance-role credentials.
+    http_put_response_hop_limit = 2
     instance_metadata_tags      = "disabled"
   }
 
@@ -100,5 +101,5 @@ resource "aws_autoscaling_group" "application" {
     }
   }
 
-  depends_on = [aws_iam_role_policy_attachment.ssm, aws_iam_role_policy.ecr_pull]
+  depends_on = [aws_iam_role_policy_attachment.ssm, aws_iam_role_policy.ecr_pull, aws_iam_role_policy.database_secret]
 }

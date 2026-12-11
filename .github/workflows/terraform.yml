@@ -9,6 +9,9 @@ on:
       - "infra/envs/dev/**"
       - "infra/modules/**"
       - "infra/templates/**"
+      # These scripts are embedded in the Terraform-managed SSM documents.
+      - "scripts/deploy-app.sh"
+      - "scripts/migrate-db-remote.py"
       - ".github/workflows/terraform.yml"
   workflow_dispatch:
 
