@@ -75,7 +75,7 @@ def main():
     subprocess.run(
         ["runuser", "-u", "runner", "--preserve-environment", "--",
          "./config.sh", "--unattended", "--url", f"https://github.com/{repo}",
-         "--name", "github-runner-dev", "--labels", "dev", "--replace",
+         "--name", os.environ["WORKER_NAME"], "--labels", "dev", "--replace",
          "--work", "_work"], cwd=directory, env=environment, check=True,
     )
     print("GitHub runner configured; installing its systemd service next.")

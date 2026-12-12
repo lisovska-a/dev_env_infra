@@ -1,5 +1,26 @@
 # Terraform workflow walkthrough
 
+## Recreate from zero: current execution order
+
+1. Run **Pre-setup dev infrastructure** (`ecr-bootstrap.yml`) on `main`. Hosted
+   jobs create ECR, seed a scanned image, and create the private runner plus its
+   network/storage dependencies. The last job executes on the worker to verify
+   registration and Docker. See [pre-setup prerequisites and details](ecr-bootstrap/README.md).
+2. Run **Terraform dev** (`terraform.yml`) and wait for its full apply to finish.
+   It uses the same workload state and adds RDS, ALB, the application ASG and
+   managed SSM documents. This workflow contains no application build/deploy.
+3. Run **App dev** (`app.yml`): test/audit, build, scan, publish, SSM deploy,
+   migrate/seed, readiness check and known-good release marker.
+
+The runner stays in the workload state; only its initial targeted apply runs
+on a hosted machine. The full infrastructure workflow uses the private runner.
+State bucket, IAM/OIDC and the PAT SecureString remain one-time prerequisites.
+Branch protections and required-reviewer enforcement are deferred until the
+repository is public; an `environment: dev` declaration alone is not an approval.
+
+The detailed sections below retain the earlier combined-workflow walkthrough;
+use this order and the later **Workflow separation** section for current operation.
+
 The workflow is `.github/workflows/terraform.yml`. It implements the Terraform
 portion of the attached GitLab contract using GitHub Actions terminology:
 merge request → pull request, job `needs` → job `needs`, manual deployment → a
@@ -148,7 +169,7 @@ these files can contain sensitive values. It does not run `terraform destroy`.
 
 - The runner belongs to the same state it applies. Replacing its own launch
   template/ASG, its IAM role, or its network can interrupt the workflow. Bootstrap
-  or repair these runner resources locally; a separate runner state/lifecycle is
+  or repair these runner resources through hosted pre-setup or locally; a separate runner state/lifecycle is
   the next improvement before unattended runner-infrastructure updates.
 - Do not destroy this environment from that same worker. Run final teardown from
   your terminal, keep the remote backend until completion, and remove the CI IAM
@@ -431,15 +452,16 @@ See README for bootstrap permissions, the migration rationale, commands, and
 rollback demonstration steps. No GitHub protection rules are installed by these
 workflow changes; repository protection has been deferred by user choice.
 
-## Separate ECR seed workflow
+## Hosted pre-setup workflow
 
-`ecr-bootstrap.yml` can create the repository and seed its first image on a hosted
-runner before private compute exists. It is manual, main-only, uses its dedicated
-`ecr-bootstrap-dev` OIDC role and ECR-only remote state, and retains an existing
-`latest`. The workload Terraform root now only reads the repository and does not
-delete it. For state handoff, role setup and complete cleanup, see
-[ECR bootstrap](ecr-bootstrap/README.md). Normal app build/deploy/migrate remain
-on private runners; bootstrap building on a hosted runner is an explicit exception.
+`ecr-bootstrap.yml` creates ECR and seeds its first image using the dedicated
+ECR role/state, retaining an existing `latest`. A second hosted job uses the
+normal apply role to create `module.github_runner` and its dependencies in the
+existing workload state. The guarded targeted plan refuses app/database changes
+or deletions/replacements. The worker must then execute a verification job.
+For prerequisites, state handoff and cleanup, see
+[pre-setup](ecr-bootstrap/README.md). Normal app build/deploy/migrate remain
+on private runners; bootstrap on hosted runners is an explicit exception.
 
 ## Hosted destroy workflow
 

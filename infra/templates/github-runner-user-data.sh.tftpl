@@ -4,6 +4,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export AWS_DEFAULT_REGION="${aws_region}"
 export GITHUB_REPOSITORY="${github_repository}"
+export WORKER_NAME="${worker_name}"
 export TOKEN_PARAMETER_NAME="${token_parameter_name}"
 
 # Give the 1 GiB worker disk-backed memory for Terraform providers and small builds.

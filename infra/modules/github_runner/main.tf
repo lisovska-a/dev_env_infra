@@ -26,6 +26,7 @@ resource "aws_launch_template" "runner" {
   user_data = base64encode(templatefile("${path.module}/../../templates/github-runner-user-data.sh.tftpl", {
     aws_region           = var.aws_region
     github_repository    = var.github_repository
+    worker_name          = var.name
     token_parameter_name = var.token_parameter_name
     registration_script  = file("${path.module}/../../templates/register-github-runner.py")
   }))

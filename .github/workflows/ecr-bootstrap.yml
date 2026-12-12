@@ -1,4 +1,4 @@
-name: Create ECR and seed image
+name: Pre-setup dev infrastructure
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 # Bootstrap must not wait behind an app build queued for an absent EC2 runner.
-# The job still shares the mutation lock with app deploy and rollback.
+# AWS mutation jobs still share the lock with apply, app deploy and rollback.
 concurrency:
   group: ecr-bootstrap-dev-${{ github.ref }}
   cancel-in-progress: false
@@ -162,3 +162,115 @@ jobs:
             .build/promotion.json
           retention-days: 30
           if-no-files-found: ignore
+
+  runner:
+    name: Create private runner and its dependencies
+    needs: [configuration, seed]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment:
+      name: dev
+    concurrency:
+      group: aws-dev-deployment
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: infra/envs/dev
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Load dev environment configuration
+        uses: ./.github/actions/dev-config
+        with:
+          variables: ${{ needs.configuration.outputs.configuration }}
+      - name: Require the private runner to be enabled
+        run: test "${TF_VAR_enable_github_runner:-false}" = true
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Assume infrastructure role using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ env.TF_APPLY_ROLE_ARN }}
+          role-session-name: github-runner-bootstrap-${{ github.run_id }}
+          role-duration-seconds: 7200
+          aws-region: ${{ env.AWS_REGION }}
+          audience: sts.amazonaws.com
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+          unset-current-credentials: true
+      - name: Terraform init for workload state
+        run: |
+          terraform init -lockfile=readonly \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=$TF_STATE_KEY" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config=use_lockfile=true
+      - name: Terraform validate
+        run: terraform validate
+      - name: Plan runner bootstrap only
+        # Exceptional bootstrap target: normal Terraform dev always plans the full root.
+        # The target includes the runner's network/storage dependencies in the SAME state.
+        run: terraform plan -parallelism=2 -lock-timeout=5m -target=module.github_runner -out=runner.tfplan
+      - name: Check bootstrap plan scope
+        run: |
+          terraform show -json runner.tfplan | python3 ../../../scripts/check-runner-bootstrap-plan.py
+      - name: Apply the checked runner plan
+        run: terraform apply -parallelism=2 -lock-timeout=5m runner.tfplan
+      - name: Wait for a healthy SSM-managed instance
+        run: |
+          for attempt in {1..60}; do
+            instance_id=$(aws autoscaling describe-auto-scaling-groups \
+              --auto-scaling-group-names "$WORKER_ASG_NAME" \
+              --query "AutoScalingGroups[0].Instances[?LifecycleState=='InService' && HealthStatus=='Healthy'].InstanceId | [0]" \
+              --output text)
+            if [[ "$instance_id" == i-* ]]; then
+              status=$(aws ssm describe-instance-information \
+                --filters "Key=InstanceIds,Values=$instance_id" \
+                --query 'InstanceInformationList[0].PingStatus' --output text)
+              if [[ "$status" == Online ]]; then
+                printf '### Private runner infrastructure ready\nInstance: %s\n\nGitHub registration is checked by the next job.\n' \
+                  "$instance_id" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
+            printf 'Waiting for %s to become healthy and SSM Online (%s/60)\n' "$WORKER_ASG_NAME" "$attempt"
+            sleep 15
+          done
+          echo 'Runner did not become SSM Online. Check EC2 status, instance IAM and outbound connectivity.' >&2
+          exit 1
+      - name: Remove local bootstrap plan and backend cache
+        if: always()
+        run: |
+          rm -f runner.tfplan
+          rm -rf .terraform
+
+  verify_runner:
+    name: Verify GitHub runner can execute jobs
+    needs: [configuration, runner]
+    runs-on: [self-hosted, Linux, X64, dev]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Load dev environment configuration
+        uses: ./.github/actions/dev-config
+        with:
+          variables: ${{ needs.configuration.outputs.configuration }}
+      - name: Check registered worker and Docker
+        shell: bash
+        run: |
+          test "$RUNNER_NAME" = "$WORKER_ASG_NAME"
+          systemctl is-active docker
+          docker info --format '{{.ServerVersion}}'
+          printf '### Pre-setup complete\nWorker %s executed this job with working Docker.\n\nNext: run **Terraform dev**, then **App dev**.\n' \
+            "$RUNNER_NAME" >> "$GITHUB_STEP_SUMMARY"

@@ -1,19 +1,31 @@
 > **Deployment configuration:** load the `dev` settings as described in [../github-dev-configuration.md](../github-dev-configuration.md) before using these commands. IAM JSON sources are templates: render them into `.build/policies/` before pasting or applying. No account-specific `.tfvars` is committed.
 
-# ECR and initial-image bootstrap
+# Pre-setup: ECR, initial image and private runner
 
-Run **Create ECR and seed image** manually from `main`. It uses a GitHub-hosted
+Run **Pre-setup dev infrastructure** manually from `main`. It uses a GitHub-hosted
 Ubuntu runner because the private EC2 runner does not exist yet. This is an
 explicit bootstrap exception; normal app build/deploy/migrate jobs still run on
 the private worker.
 
-The workflow uses the existing GitHub OIDC provider and a separate role:
+The ECR job uses the existing GitHub OIDC provider and a separate role:
 `arn:aws:iam::${AWS_ACCOUNT_ID}:role/ecr-bootstrap-dev`. Its trust requires the immutable
 subject `${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main` and
 `aud=sts.amazonaws.com`. A configuration job reads non-secret values from `dev`;
 the AWS job keeps its existing main-ref OIDC subject. Existing trust relationships
 do not need changing just to load these values. See the configuration guide for
 the separate, coordinated trust-hardening procedure.
+
+The runner infrastructure job uses `TF_APPLY_ROLE_ARN` with environment `dev`,
+exactly like the main Terraform apply. The ECR-only role receives no additional
+permissions. Both roles and their existing OIDC trust must already work.
+
+Before starting, populate the GitHub `dev` variables, set
+`enable_github_runner: true` in `TF_SETTINGS_JSON`, and store a valid fine-grained
+GitHub PAT in the existing `SSM_RUNNER_TOKEN_PARAMETER` SecureString. The PAT needs
+repository Administration read/write for runner registration. Only the instance
+reads its value; the workflow receives the parameter path. A new account still
+needs the state bucket, OIDC provider and IAM roles created once outside this
+workflow. Pre-setup recreates workload infrastructure, not those credentials.
 
 ## One-time IAM setup
 
@@ -63,19 +75,57 @@ The workflow:
    commit, `v1.N`, and `latest` tags. No deployment or database migration occurs;
    the seed release is not given a `deployed-v1.N` known-good marker.
 5. Uploads available scan reports and promotion metadata as workflow artifacts.
+6. On a hosted runner, initializes `infra/envs/dev` using `TF_STATE_KEY`, then
+   plans only `module.github_runner` and its network/storage dependencies. A guard
+   rejects changes outside those modules, plus any deletion or replacement.
+   Separate plan and apply steps apply that exact saved plan.
+7. Waits for a healthy ASG instance to appear as SSM Online, then schedules a
+   small job on `[self-hosted, Linux, X64, dev]`. That job verifies the configured
+   worker name and working Docker. Success proves GitHub registration and job
+   execution, rather than just successful EC2 creation.
 
-Then create the private worker and remaining workload infrastructure through the
-separate infrastructure/bootstrap procedure. This workflow does not create VPC,
-EC2, ALB, RDS or GitHub runners and does not solve private-runner provisioning.
-The role trust and job condition both restrict execution to main. Bootstrap has its own workflow concurrency group so an app build waiting for an
-offline private runner cannot block it. Its job still shares the mutation lock
-with regular app deployment and rollback.
+Cancel stale queued app/infra runs before recreation so they do not start on the
+new worker ahead of the intended deployment. After pre-setup finishes, run the
+full infrastructure workflow, wait for success, then run app delivery:
+
+```bash
+gh workflow run terraform.yml --ref main
+# Wait for Terraform dev to succeed before this command:
+gh workflow run app.yml --ref main
+```
+
+Pre-setup creates no ALB, app ASG, RDS or application SSM documents. The full
+Terraform apply creates these; app delivery deploys and runs migrations.
+`-target` is an exceptional bootstrap/recovery operation to break the runner
+dependency cycle. Always follow it with the normal full-root Terraform plan/apply.
+The plan guard also protects against a future module dependency accidentally
+bringing database/application changes into pre-setup. Targeting includes
+transitive dependencies, as described in the
+[Terraform plan documentation](https://developer.hashicorp.com/terraform/cli/commands/plan#resource-targeting).
+
+Bootstrap has its own workflow concurrency group so an app build waiting for an
+offline private runner cannot block it. AWS-changing jobs share the mutation
+lock with regular infrastructure apply, app deployment and rollback.
+If the last verification job stays queued, inspect the instance through SSM:
+`sudo tail -n 100 /var/log/cloud-init-output.log` and
+`systemctl list-units 'actions.runner.*'`. SSM Online alone does not prove PAT
+validity or runner registration. The five-minute verification timeout starts
+when a worker picks up the job, not while it waits in GitHub's queue.
+If pre-setup rejects a replacement/deletion, inspect it with a full plan from a
+hosted runner or your terminal; do not remove the guard to apply it blindly.
 A failed scan can leave an empty repository in place; fix the finding and rerun.
 A repeat build of an already-published commit can still encounter the existing
 immutable-tag protection in the promotion script; use a new fixed commit rather
 than overwriting a scanned release.
 
 ## State ownership and cleanup
+
+The network, artifact/log buckets and runner keep their original addresses in
+`TF_STATE_KEY`. The main Terraform workflow takes over the remaining plan against
+that same state; no resource imports, duplicate VPC or runner state are needed.
+The hosted destroy workflow already removes this runner and network as part of
+workload teardown. Changing the runner launch template does not replace an
+existing running worker; plan any worker refresh from outside that instance.
 
 ECR now belongs only to `${TF_ECR_STATE_KEY}` in the existing remote state
 bucket. `infra/envs/dev` reads it through `data.aws_ecr_repository.application`;

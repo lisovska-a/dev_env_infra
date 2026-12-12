@@ -211,17 +211,20 @@ The private `app-image-dev` repository is owned by the separate Terraform root
 `infra/bootstrap/ecr`, with AES256 encryption, immutable version/commit tags,
 mutable `latest`, and scanning on push. Workload Terraform only looks it up.
 
-Before the first workload deployment, run **Create ECR and seed image** from main:
+Before the first workload deployment, run **Pre-setup dev infrastructure** from main:
 
 ```bash
 gh workflow run ecr-bootstrap.yml --ref main
 ```
 
-It uses the dedicated main-only OIDC role `ecr-bootstrap-dev` on a hosted runner,
-creates ECR with its own remote state, and publishes a tested/scanned initial
-image only when `latest` is missing. It does not start EC2 or deploy the app.
-See [ECR bootstrap setup and cleanup](docs/ecr-bootstrap/README.md) for IAM setup,
-state migration, and the explicit hosted-runner bootstrap exception.
+It uses hosted runners to create ECR and publish a tested/scanned initial image
+only when `latest` is missing, using the dedicated ECR role/state. A second job
+uses the existing CI apply role to create the private worker, network and storage
+in the workload state. A job on that worker verifies registration and Docker.
+Then run **Terraform dev** for the remaining infrastructure and **App dev** for
+deployment/migrations, waiting for each workflow to succeed before the next.
+See [pre-setup and cleanup](docs/ecr-bootstrap/README.md) for prerequisites,
+state ownership and the hosted-runner bootstrap exception.
 
 For local recovery, `bash scripts/publish-image.sh` now discovers ECR through the
 AWS API, so it does not need workload Terraform outputs or an initialized backend.
