@@ -30,20 +30,23 @@ jobs:
       contents: read
       id-token: write
     env:
-      AWS_REGION: us-east-1
       AWS_EC2_METADATA_DISABLED: 'true'
       RELEASE_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Load dev environment configuration
+        uses: ./.github/actions/dev-config
+        with:
+          variables: ${{ toJSON(vars) }}
       - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::432649419320:role/terraform-ci-apply-dev
+          role-to-assume: ${{ env.TF_APPLY_ROLE_ARN }}
           role-session-name: github-rollback-${{ github.run_id }}
           role-duration-seconds: 7200
           aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: '432649419320'
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           unset-current-credentials: true
       - name: Redeploy known-good digest and restore latest
         run: python3 scripts/release-image.py rollback "$RELEASE_VERSION"

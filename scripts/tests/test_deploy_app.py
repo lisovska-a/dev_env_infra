@@ -1,3 +1,4 @@
+import os
 import importlib.util
 import json
 from pathlib import Path
@@ -12,11 +13,16 @@ spec.loader.exec_module(deploy)
 
 
 class DeployTest(unittest.TestCase):
+    def setUp(self):
+        config = patch.dict(os.environ, {'SSM_DEPLOY_DOCUMENT': 'app-deploy-dev'})
+        config.start()
+        self.addCleanup(config.stop)
+
     def test_waits_for_ssm_result_and_propagates_failure(self):
         for status, code in [('Success', 0), ('Failed', 1)]:
             with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
                 promotion = Path(folder) / 'promotion.json'
-                image = '432649419320.dkr.ecr.us-east-1.amazonaws.com/app-image-dev@sha256:' + 'a' * 64
+                image = '123456789012.dkr.ecr.us-east-1.amazonaws.com/app-image-dev@sha256:' + 'a' * 64
                 promotion.write_text(json.dumps({'image_uri': image}))
                 replies = [
                     {'AutoScalingGroups': [{'DesiredCapacity': 1, 'Instances': [

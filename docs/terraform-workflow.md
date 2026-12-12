@@ -298,15 +298,15 @@ documents publicly or sending commands.
 ```bash
 aws iam create-policy \
   --policy-name ssm-document-management-dev \
-  --policy-document file://docs/manual-oidc/ssm-document-management.json
+  --policy-document file://.build/policies/docs/manual-oidc/ssm-document-management.json
 
 aws iam attach-role-policy \
   --role-name terraform-ci-apply-dev \
-  --policy-arn arn:aws:iam::432649419320:policy/ssm-document-management-dev
+  --policy-arn arn:aws:iam::${AWS_ACCOUNT_ID}:policy/ssm-document-management-dev
 
 aws iam attach-role-policy \
   --role-name terraform-deploy-dev \
-  --policy-arn arn:aws:iam::432649419320:policy/ssm-document-management-dev
+  --policy-arn arn:aws:iam::${AWS_ACCOUNT_ID}:policy/ssm-document-management-dev
 
 ```
 
@@ -336,7 +336,7 @@ gh workflow run terraform.yml --ref main
 aws iam put-role-policy \
   --role-name terraform-ci-apply-dev \
   --policy-name app-deploy-dev \
-  --policy-document file://docs/manual-oidc/app-deploy-permissions.json
+  --policy-document file://.build/policies/docs/manual-oidc/app-deploy-permissions.json
 
 gh workflow enable app.yml
 gh workflow enable rollback.yml

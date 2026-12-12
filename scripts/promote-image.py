@@ -35,10 +35,11 @@ def main():
         raise ValueError("Usage: promote-image.py ARTIFACT_DIRECTORY ECR_REPOSITORY_URL")
     folder = Path(sys.argv[1])
     repository_url = sys.argv[2]
-    match = re.fullmatch(r"(432649419320\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com)/([a-z0-9_./-]+)", repository_url)
-    if not match:
+    region = os.environ['AWS_REGION']
+    repository = os.environ['ECR_REPOSITORY_NAME']
+    registry = f"{os.environ['AWS_ACCOUNT_ID']}.dkr.ecr.{region}.amazonaws.com"
+    if repository_url != f'{registry}/{repository}':
         raise ValueError("Unexpected ECR account or repository URL")
-    registry, region, repository = match.groups()
     source_sha = os.environ["SOURCE_SHA"]
     metadata = json.loads((folder / "image.json").read_text())
     if not re.fullmatch(r"[0-9a-f]{40}", source_sha) or metadata["commit"] != source_sha:

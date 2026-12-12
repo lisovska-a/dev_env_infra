@@ -13,7 +13,7 @@
     {
       "Effect": "Deny",
       "Action": "s3:GetObject*",
-      "NotResource": "arn:aws:s3:::terraform-state-dev-432649419320/dev/terraform.tfstate"
+      "NotResource": "arn:aws:s3:::${TF_STATE_BUCKET}/${TF_STATE_KEY}"
     }
   ]
 }

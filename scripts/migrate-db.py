@@ -2,6 +2,7 @@
 """Run repository SQL on the deployed backend, using its instance credentials."""
 import base64
 import json
+import os
 from pathlib import Path
 import sys
 from ssm_command import run_command
@@ -18,7 +19,7 @@ def main():
     encoded = base64.b64encode(json.dumps(migrations).encode()).decode()
     if len(encoded) > 32768:
         raise ValueError('Migration payload exceeds the document parameter limit; use a versioned artifact for larger migrations')
-    run_command(instance, 'app-migrate-dev', {
+    run_command(instance, os.environ['SSM_MIGRATE_DOCUMENT'], {
         'ImageUri': [deployment['image_uri']], 'Migrations': [encoded]
     })
 

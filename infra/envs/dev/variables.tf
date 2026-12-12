@@ -52,7 +52,6 @@ variable "repository_name" {
 variable "aws_region" {
   description = "AWS region for the dev infrastructure. Keep consistent with bootstrap."
   type        = string
-  default     = "us-east-1"
 }
 
 variable "availability_zones" {
@@ -81,7 +80,6 @@ variable "enable_github_runner" {
 variable "github_repository" {
   description = "GitHub owner/repository for the self-hosted runner."
   type        = string
-  default     = "lisovska-a/dev_env_infra"
   validation {
     condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
     error_message = "Use owner/repository, without a URL."
@@ -91,7 +89,6 @@ variable "github_repository" {
 variable "github_token_parameter_name" {
   description = "Existing SecureString containing a fine-grained GitHub PAT; use the default aws/ssm encryption key."
   type        = string
-  default     = "/dev/github/runner-token"
   validation {
     condition     = can(regex("^/[A-Za-z0-9_./-]+$", var.github_token_parameter_name))
     error_message = "Use an absolute SSM parameter path."
@@ -102,4 +99,60 @@ variable "lookup_ecr_repository" {
   description = "Validate the seed repository normally; false is for teardown when ECR is already absent."
   type        = bool
   default     = true
+}
+
+variable "aws_account_id" {
+  type = string
+}
+
+variable "project_name" {
+  type = string
+}
+
+variable "app_asg_name" {
+  type = string
+}
+
+variable "app_instance_role_name" {
+  type = string
+}
+
+variable "app_target_group_name" {
+  type = string
+}
+
+variable "alb_name" {
+  type = string
+}
+
+variable "db_identifier" {
+  type = string
+}
+
+variable "db_name" {
+  type = string
+}
+
+variable "db_username" {
+  type = string
+}
+
+variable "runner_asg_name" {
+  type = string
+}
+
+variable "ssm_deploy_document" {
+  type = string
+}
+
+variable "ssm_migrate_document" {
+  type = string
+}
+
+variable "artifacts_bucket_name" {
+  type = string
+}
+
+variable "access_logs_bucket_name" {
+  type = string
 }

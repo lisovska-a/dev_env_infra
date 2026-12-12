@@ -1,0 +1,18 @@
+name: Load dev configuration
+description: Validate environment variables and export deployment and Terraform settings.
+inputs:
+  variables:
+    description: GitHub configuration variables from the job's dev environment (toJSON(vars)).
+    required: true
+outputs:
+  configuration:
+    description: Validated non-secret configuration for jobs that preserve a ref-based OIDC subject.
+    value: ${{ steps.config.outputs.configuration }}
+runs:
+  using: composite
+  steps:
+    - id: config
+      shell: bash
+      env:
+        DEV_CONFIG_JSON: ${{ inputs.variables }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../scripts/configure-dev.py"

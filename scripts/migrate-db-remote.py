@@ -12,7 +12,7 @@ from psycopg2 import sql
 
 def migrate(config):
     secret = json.loads(subprocess.check_output([
-        'aws', 'secretsmanager', 'get-secret-value', '--region', 'us-east-1',
+        'aws', 'secretsmanager', 'get-secret-value', '--region', config['region'],
         '--secret-id', config['secret_arn'], '--query', 'SecretString', '--output', 'text'
     ], text=True))
     connection = dict(host=config['host'], port=config['port'], user=secret['username'],

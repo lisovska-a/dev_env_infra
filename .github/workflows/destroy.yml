@@ -22,7 +22,6 @@ env:
   TF_VERSION: '1.15.8'
   TF_IN_AUTOMATION: 'true'
   TF_INPUT: 'false'
-  AWS_REGION: us-east-1
   AWS_EC2_METADATA_DISABLED: 'true'
   AWS_PAGER: ''
 
@@ -39,11 +38,17 @@ jobs:
       contents: read
       id-token: write
     outputs:
+      configuration: ${{ steps.settings.outputs.configuration }}
       has_resources: ${{ steps.state.outputs.has_resources }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Load dev environment configuration
+        id: settings
+        uses: ./.github/actions/dev-config
+        with:
+          variables: ${{ toJSON(vars) }}
       - uses: hashicorp/setup-terraform@v4.0.1
         with:
           terraform_version: ${{ env.TF_VERSION }}
@@ -51,16 +56,16 @@ jobs:
       - name: Assume workload deployment role
         uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::432649419320:role/terraform-ci-apply-dev
+          role-to-assume: ${{ env.TF_APPLY_ROLE_ARN }}
           role-session-name: github-destroy-${{ github.run_id }}
           role-duration-seconds: 7200
           aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: '432649419320'
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           audience: sts.amazonaws.com
           unset-current-credentials: true
       - name: Inspect workload state
         id: state
-        run: python3 scripts/check-terraform-state.py dev/terraform.tfstate >> "$GITHUB_OUTPUT"
+        run: python3 scripts/check-terraform-state.py "$TF_STATE_KEY" >> "$GITHUB_OUTPUT"
       - name: Require ECR state handoff for older environments
         if: steps.state.outputs.legacy_ecr == 'true'
         run: |
@@ -70,9 +75,9 @@ jobs:
         if: steps.state.outputs.has_resources == 'true'
         run: |
           terraform -chdir=infra/envs/dev init -lockfile=readonly \
-            -backend-config=bucket=terraform-state-dev-432649419320 \
-            -backend-config=key=dev/terraform.tfstate \
-            -backend-config=region=us-east-1 \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=$TF_STATE_KEY" \
+            -backend-config="region=$AWS_REGION" \
             -backend-config=use_lockfile=true
       - name: Terraform destroy plan for workloads
         if: steps.state.outputs.has_resources == 'true'
@@ -104,16 +109,21 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # No environment context: this role trusts the exact main-ref OIDC subject.
+    # Preserve the existing main-ref OIDC subject; settings come from the dev job.
     permissions:
       contents: read
       id-token: write
     outputs:
+      configuration: ${{ needs.plan_workloads.outputs.configuration }}
       has_resources: ${{ steps.state.outputs.has_resources }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Load dev environment configuration
+        uses: ./.github/actions/dev-config
+        with:
+          variables: ${{ needs.plan_workloads.outputs.configuration }}
       - uses: hashicorp/setup-terraform@v4.0.1
         with:
           terraform_version: ${{ env.TF_VERSION }}
@@ -121,18 +131,23 @@ jobs:
       - name: Assume ECR-only bootstrap role
         uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::432649419320:role/ecr-bootstrap-dev
+          role-to-assume: ${{ env.ECR_BOOTSTRAP_ROLE_ARN }}
           role-session-name: github-destroy-ecr-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: '432649419320'
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           audience: sts.amazonaws.com
           unset-current-credentials: true
       - name: Inspect ECR state
         id: state
-        run: python3 scripts/check-terraform-state.py bootstrap/ecr.tfstate >> "$GITHUB_OUTPUT"
+        run: python3 scripts/check-terraform-state.py "$TF_ECR_STATE_KEY" >> "$GITHUB_OUTPUT"
       - name: Terraform init for ECR
         if: steps.state.outputs.has_resources == 'true'
-        run: terraform -chdir=infra/bootstrap/ecr init -lockfile=readonly
+        run: |
+          terraform -chdir=infra/bootstrap/ecr init -lockfile=readonly \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=$TF_ECR_STATE_KEY" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config=use_lockfile=true
       - name: Terraform destroy plan for ECR
         if: steps.state.outputs.has_resources == 'true'
         run: terraform -chdir=infra/bootstrap/ecr plan -destroy -lock-timeout=5m -out=destroy.tfplan
@@ -173,6 +188,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Load dev environment configuration
+        uses: ./.github/actions/dev-config
+        with:
+          variables: ${{ needs.plan_workloads.outputs.configuration }}
       - uses: hashicorp/setup-terraform@v4.0.1
         with:
           terraform_version: ${{ env.TF_VERSION }}
@@ -180,20 +199,20 @@ jobs:
       - name: Assume workload deployment role
         uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::432649419320:role/terraform-ci-apply-dev
+          role-to-assume: ${{ env.TF_APPLY_ROLE_ARN }}
           role-session-name: github-destroy-apply-${{ github.run_id }}
           role-duration-seconds: 7200
           aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: '432649419320'
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           audience: sts.amazonaws.com
           unset-current-credentials: true
       - name: Terraform init for workloads
         if: needs.plan_workloads.outputs.has_resources == 'true'
         run: |
           terraform -chdir=infra/envs/dev init -lockfile=readonly \
-            -backend-config=bucket=terraform-state-dev-432649419320 \
-            -backend-config=key=dev/terraform.tfstate \
-            -backend-config=region=us-east-1 \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=$TF_STATE_KEY" \
+            -backend-config="region=$AWS_REGION" \
             -backend-config=use_lockfile=true
       - name: Download saved workload plan
         if: needs.plan_workloads.outputs.has_resources == 'true'
@@ -206,7 +225,7 @@ jobs:
         run: terraform -chdir=infra/envs/dev apply -parallelism=4 -lock-timeout=5m destroy.tfplan
       - name: Verify workload state has no managed resources
         id: remaining
-        run: python3 scripts/check-terraform-state.py dev/terraform.tfstate >> "$GITHUB_OUTPUT"
+        run: python3 scripts/check-terraform-state.py "$TF_STATE_KEY" >> "$GITHUB_OUTPUT"
       - name: Fail if workloads remain
         if: steps.remaining.outputs.has_resources != 'false'
         run: exit 1
@@ -225,7 +244,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && inputs.apply_destroy
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # No environment context: this role trusts the exact main-ref OIDC subject.
+    # Preserve the main-ref OIDC subject; reuse the configuration from the plan.
     permissions:
       contents: read
       id-token: write
@@ -233,6 +252,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Load dev environment configuration
+        uses: ./.github/actions/dev-config
+        with:
+          variables: ${{ needs.plan_ecr.outputs.configuration }}
       - uses: hashicorp/setup-terraform@v4.0.1
         with:
           terraform_version: ${{ env.TF_VERSION }}
@@ -240,15 +263,20 @@ jobs:
       - name: Assume ECR-only bootstrap role
         uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::432649419320:role/ecr-bootstrap-dev
+          role-to-assume: ${{ env.ECR_BOOTSTRAP_ROLE_ARN }}
           role-session-name: github-destroy-ecr-apply-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: '432649419320'
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           audience: sts.amazonaws.com
           unset-current-credentials: true
       - name: Terraform init for ECR
         if: needs.plan_ecr.outputs.has_resources == 'true'
-        run: terraform -chdir=infra/bootstrap/ecr init -lockfile=readonly
+        run: |
+          terraform -chdir=infra/bootstrap/ecr init -lockfile=readonly \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=$TF_ECR_STATE_KEY" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config=use_lockfile=true
       - name: Download saved ECR plan
         if: needs.plan_ecr.outputs.has_resources == 'true'
         uses: actions/download-artifact@v4
@@ -260,16 +288,17 @@ jobs:
         run: terraform -chdir=infra/bootstrap/ecr apply -lock-timeout=5m destroy.tfplan
       - name: Verify ECR state has no managed resources
         id: remaining
-        run: python3 scripts/check-terraform-state.py bootstrap/ecr.tfstate >> "$GITHUB_OUTPUT"
+        run: python3 scripts/check-terraform-state.py "$TF_ECR_STATE_KEY" >> "$GITHUB_OUTPUT"
       - name: Fail if ECR resources remain
         if: steps.remaining.outputs.has_resources != 'false'
         run: exit 1
       - name: Verify repository no longer exists
         run: |
           python3 - <<'PY'
+          import os
           import subprocess
           result = subprocess.run([
-              'aws', 'ecr', 'describe-repositories', '--repository-names', 'app-image-dev',
+              'aws', 'ecr', 'describe-repositories', '--repository-names', os.environ['ECR_REPOSITORY_NAME'],
               '--output', 'json'
           ], capture_output=True, text=True)
           if not result.returncode:

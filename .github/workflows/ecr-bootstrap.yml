@@ -13,15 +13,34 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  AWS_REGION: us-east-1
   AWS_EC2_METADATA_DISABLED: 'true'
   TF_VERSION: '1.15.8'
   TF_IN_AUTOMATION: 'true'
   TF_INPUT: 'false'
 
 jobs:
+  configuration:
+    name: Read dev configuration
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment:
+      name: dev
+    permissions:
+      contents: read
+    outputs:
+      configuration: ${{ steps.settings.outputs.configuration }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: settings
+        uses: ./.github/actions/dev-config
+        with:
+          variables: ${{ toJSON(vars) }}
+
   seed:
     name: Create repository and publish initial image
+    needs: configuration
     if: github.ref == 'refs/heads/main'
     # Explicit bootstrap exception: the private EC2 runner does not exist yet.
     runs-on: ubuntu-24.04
@@ -43,20 +62,29 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Load dev environment configuration
+        uses: ./.github/actions/dev-config
+        with:
+          variables: ${{ needs.configuration.outputs.configuration }}
       - uses: hashicorp/setup-terraform@v4.0.1
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
       - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::432649419320:role/ecr-bootstrap-dev
+          role-to-assume: ${{ env.ECR_BOOTSTRAP_ROLE_ARN }}
           role-session-name: github-ecr-bootstrap-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
           audience: sts.amazonaws.com
-          allowed-account-ids: '432649419320'
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           unset-current-credentials: true
       - name: Terraform init for ECR state
-        run: terraform -chdir=infra/bootstrap/ecr init -lockfile=readonly
+        run: |
+          terraform -chdir=infra/bootstrap/ecr init -lockfile=readonly \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=$TF_ECR_STATE_KEY" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config=use_lockfile=true
       - name: Terraform validate
         run: terraform -chdir=infra/bootstrap/ecr validate
       - name: Terraform plan for ECR only
@@ -68,7 +96,7 @@ jobs:
         run: |
           repository_url=$(terraform -chdir=infra/bootstrap/ecr output -raw repository_url)
           printf 'repository_url=%s\n' "$repository_url" >> "$GITHUB_OUTPUT"
-          python3 scripts/check-ecr-seed.py app-image-dev >> "$GITHUB_OUTPUT"
+          python3 scripts/check-ecr-seed.py "$ECR_REPOSITORY_NAME" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
         if: steps.seed.outputs.required == 'true'
         with:

@@ -8,19 +8,19 @@
         "ssm:DescribeDocument"
       ],
       "Resource": [
-        "arn:aws:ssm:us-east-1:432649419320:document/app-deploy-dev",
-        "arn:aws:ssm:us-east-1:432649419320:document/app-migrate-dev"
+        "arn:aws:ssm:${AWS_REGION}:${AWS_ACCOUNT_ID}:document/${SSM_DEPLOY_DOCUMENT}",
+        "arn:aws:ssm:${AWS_REGION}:${AWS_ACCOUNT_ID}:document/${SSM_MIGRATE_DOCUMENT}"
       ]
     },
     {
       "Effect": "Allow",
       "Action": "ssm:SendCommand",
-      "Resource": "arn:aws:ec2:us-east-1:432649419320:instance/*",
+      "Resource": "arn:aws:ec2:${AWS_REGION}:${AWS_ACCOUNT_ID}:instance/*",
       "Condition": {
         "StringEquals": {
-          "ssm:resourceTag/Name": "app-dev",
+          "ssm:resourceTag/Name": "${APP_ASG_NAME}",
           "ssm:resourceTag/Environment": "dev",
-          "ssm:resourceTag/Project": "dev_env_infra"
+          "ssm:resourceTag/Project": "${PROJECT_NAME}"
         }
       }
     },

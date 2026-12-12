@@ -1,3 +1,5 @@
+> **Deployment configuration:** load the `dev` settings as described in [../github-dev-configuration.md](../github-dev-configuration.md) before using these commands. IAM JSON sources are templates: render them into `.build/policies/` before pasting or applying. No account-specific `.tfvars` is committed.
+
 > **Current status:** GitHub protection rules are deferred by user choice. The
 > stricter trust JSONs and custom-subject configuration below are prepared but
 > have **not** been applied in AWS/GitHub. Live CI still uses the earlier
@@ -7,14 +9,14 @@
 
 # Create the CI roles manually in AWS IAM
 
-Use an IAM administrator in account `432649419320`. The roles and OIDC provider
+Use an IAM administrator in account `${AWS_ACCOUNT_ID}`. The roles and OIDC provider
 are intentionally outside Terraform. Do not attach these policies to the EC2
 runner's instance role or replace the human `terraform-deploy-dev` role.
 
 The existing provider must be
-`arn:aws:iam::432649419320:oidc-provider/token.actions.githubusercontent.com`,
+`arn:aws:iam::${AWS_ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com`,
 with audience `sts.amazonaws.com`. The repository's verified subject prefix is
-`repo:lisovska-a@209936585/dev_env_infra@1440206898`.
+`${OIDC_SUBJECT_PREFIX}`.
 
 ## 1. Read-only plan role
 
@@ -77,7 +79,7 @@ branch restriction. Adding the YAML alone does not create an approval gate.
 
 The workflow already references these exact role ARNs; no workflow change is needed.
 The manually-managed IAM roles do not need access to any bootstrap state path.
-The regular state remains `dev/terraform.tfstate` in the existing S3 bucket.
+The regular state remains `${TF_STATE_KEY}` in the existing S3 bucket.
 
 ## Application command documents
 
@@ -115,7 +117,7 @@ Reference: [GitHub OIDC with AWS](https://docs.github.com/en/actions/how-tos/sec
 
 The hardened trust JSONs use a customized subject containing `repo` and `ref`.
 The immutable repository IDs remain included. The write role accepts only
-`repo:lisovska-a@209936585/dev_env_infra@1440206898:ref:refs/heads/main`.
+`${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main`.
 The plan role accepts main and PR merge refs, with read-only permissions.
 Workflow filters additionally restrict PR plans to same-repository feature branches.
 An environment name alone is no longer used as proof of the branch.
@@ -130,18 +132,18 @@ operation, so the live policies have not yet changed.
 ```bash
 aws iam update-assume-role-policy --profile bootstrap \
   --role-name terraform-plan-dev \
-  --policy-document file://docs/manual-oidc/plan-trust.json &&
+  --policy-document file://.build/policies/docs/manual-oidc/plan-trust.json &&
 aws iam update-assume-role-policy --profile bootstrap \
   --role-name terraform-ci-apply-dev \
-  --policy-document file://docs/manual-oidc/apply-trust.json &&
-gh api --method PUT repos/lisovska-a/dev_env_infra/actions/oidc/customization/sub \
+  --policy-document file://.build/policies/docs/manual-oidc/apply-trust.json &&
+gh api --method PUT repos/${REPOSITORY}/actions/oidc/customization/sub \
   --input docs/manual-oidc/github-subject.json
 ```
 
 After GitHub Pro is enabled for this private personal repository, apply:
 
 ```bash
-gh api --method PUT repos/lisovska-a/dev_env_infra/branches/main/protection \
+gh api --method PUT repos/${REPOSITORY}/branches/main/protection \
   --input docs/manual-oidc/main-protection.json
 ```
 

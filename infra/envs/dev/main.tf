@@ -8,6 +8,10 @@ module "network" {
 module "db" {
   source = "../../modules/db"
 
+  identifier = var.db_identifier
+  db_name    = var.db_name
+  username   = var.db_username
+
   vpc_id                    = module.network.vpc_id
   private_subnet_ids        = [module.network.subnets["db-a"].id, module.network.subnets["db-b"].id]
   app_security_group_id     = module.network.app_security_group_id
@@ -23,6 +27,9 @@ module "db" {
 module "alb" {
   source = "../../modules/alb"
 
+  name              = var.alb_name
+  target_group_name = var.app_target_group_name
+
   vpc_id                = module.network.vpc_id
   public_subnet_ids     = [module.network.subnets["web-a"].id, module.network.subnets["web-b"].id]
   app_security_group_id = module.network.app_security_group_id
@@ -32,6 +39,10 @@ module "alb" {
 
 module "ec2" {
   source = "../../modules/ec2"
+
+  name               = var.app_asg_name
+  instance_role_name = var.app_instance_role_name
+  project_name       = var.project_name
 
   private_subnet_ids    = [module.network.subnets["app-a"].id, module.network.subnets["app-b"].id]
   app_security_group_id = module.network.app_security_group_id
@@ -51,11 +62,16 @@ module "ec2" {
 
 module "storage" {
   source = "../../modules/storage"
+
+  artifacts_bucket_name   = var.artifacts_bucket_name
+  access_logs_bucket_name = var.access_logs_bucket_name
 }
 
 module "github_runner" {
   count  = var.enable_github_runner ? 1 : 0
   source = "../../modules/github_runner"
+
+  name = var.runner_asg_name
 
   vpc_id                     = module.network.vpc_id
   private_subnet_ids         = [module.network.subnets["app-a"].id, module.network.subnets["app-b"].id]

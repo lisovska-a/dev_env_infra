@@ -1,8 +1,8 @@
 resource "aws_security_group" "runner" {
-  name        = "github-runner-dev"
+  name        = var.name
   description = "Private GitHub runner; no inbound connections"
   vpc_id      = var.vpc_id
-  tags        = { Name = "github-runner-dev" }
+  tags        = { Name = var.name }
 }
 resource "aws_vpc_security_group_egress_rule" "runner" {
   security_group_id = aws_security_group.runner.id
@@ -19,7 +19,7 @@ resource "aws_vpc_security_group_ingress_rule" "endpoints" {
   description                  = "HTTPS from GitHub runner"
 }
 resource "aws_launch_template" "runner" {
-  name                   = "github-runner-dev"
+  name                   = var.name
   image_id               = var.ami_id != null ? var.ami_id : data.aws_ami.ubuntu[0].id
   instance_type          = "t3.micro"
   update_default_version = true
@@ -51,12 +51,12 @@ resource "aws_launch_template" "runner" {
   }
   tag_specifications {
     resource_type = "instance"
-    tags          = { Name = "github-runner-dev" }
+    tags          = { Name = var.name }
   }
-  tags = { Name = "github-runner-dev" }
+  tags = { Name = var.name }
 }
 resource "aws_autoscaling_group" "runner" {
-  name                = "github-runner-dev"
+  name                = var.name
   min_size            = 1
   desired_capacity    = 1
   max_size            = 1
@@ -70,7 +70,7 @@ resource "aws_autoscaling_group" "runner" {
   # template; refresh the runner explicitly from outside CI after a job finishes.
   tag {
     key                 = "Name"
-    value               = "github-runner-dev"
+    value               = var.name
     propagate_at_launch = true
   }
   depends_on = [aws_iam_role_policy.runner, aws_vpc_security_group_ingress_rule.endpoints, aws_vpc_security_group_egress_rule.runner]

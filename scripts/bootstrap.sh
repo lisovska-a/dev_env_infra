@@ -9,9 +9,9 @@ set -euo pipefail
 
 PROFILE="${AWS_PROFILE:-bootstrap}"
 REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-}}"
-ACCOUNT_ID="432649419320"
-BUCKET="terraform-state-dev-432649419320"
-ROLE="terraform-deploy-dev"
+ACCOUNT_ID="${AWS_ACCOUNT_ID:?Load dev configuration first}"
+BUCKET="${TF_STATE_BUCKET:?Load dev configuration first}"
+ROLE="${TF_LOCAL_ROLE_NAME:?Set TF_LOCAL_ROLE_NAME for local bootstrap}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 command -v aws >/dev/null || { echo "Install AWS CLI v2 first." >&2; exit 1; }
@@ -27,11 +27,13 @@ aws_cli() {
 }
 
 CALLER="$(aws_cli sts get-caller-identity --query Arn --output text)"
-if [[ "$CALLER" != "arn:aws:iam::${ACCOUNT_ID}:user/BootstrapUser" ]]; then
+if [[ "$CALLER" != "${BOOTSTRAP_PRINCIPAL_ARN:?Set BOOTSTRAP_PRINCIPAL_ARN}" ]]; then
   echo "Expected BootstrapUser in account $ACCOUNT_ID; got $CALLER." >&2
   exit 1
 fi
 echo "Bootstrapping as $CALLER in $REGION"
+python3 "$SCRIPT_DIR/render-policies.py"
+POLICY_DIR="$SCRIPT_DIR/../.build/policies/scripts/policies"
 
 if BUCKET_CHECK="$(aws_cli s3api head-bucket --bucket "$BUCKET" \
   --expected-bucket-owner "$ACCOUNT_ID" 2>&1)"; then
@@ -73,30 +75,30 @@ aws_cli s3api put-bucket-encryption --bucket "$BUCKET" \
   '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
 aws_cli s3api put-bucket-policy --bucket "$BUCKET" \
   --expected-bucket-owner "$ACCOUNT_ID" \
-  --policy "file://$SCRIPT_DIR/policies/state-bucket.json"
+  --policy "file://$POLICY_DIR/state-bucket.json"
 
 if ROLE_CHECK="$(aws_cli iam get-role --role-name "$ROLE" 2>&1)"; then
   echo "Updating existing role trust: $ROLE"
   aws_cli iam update-assume-role-policy --role-name "$ROLE" \
-    --policy-document "file://$SCRIPT_DIR/policies/terraform-trust.json"
+    --policy-document "file://$POLICY_DIR/terraform-trust.json"
 elif [[ "$ROLE_CHECK" == *"(NoSuchEntity)"* ]]; then
   aws_cli iam create-role --role-name "$ROLE" \
     --description "Terraform deployment role for dev" \
-    --assume-role-policy-document "file://$SCRIPT_DIR/policies/terraform-trust.json" >/dev/null
+    --assume-role-policy-document "file://$POLICY_DIR/terraform-trust.json" >/dev/null
 else
   printf 'Cannot inspect the deployment role:\n%s\n' "$ROLE_CHECK" >&2
   exit 1
 fi
 aws_cli iam put-role-policy --role-name "$ROLE" --policy-name terraform-state-dev \
-  --policy-document "file://$SCRIPT_DIR/policies/terraform-state.json"
+  --policy-document "file://$POLICY_DIR/terraform-state.json"
 aws_cli iam put-role-policy --role-name "$ROLE" --policy-name terraform-infra-dev \
-  --policy-document "file://$SCRIPT_DIR/policies/terraform-infra.json"
+  --policy-document "file://$POLICY_DIR/terraform-infra.json"
 
 cat <<EOF
 
 AWS bootstrap resources are ready. Terraform initialization follows profile verification.
 State bucket: s3://$BUCKET
-State key:    dev/terraform.tfstate
+State key:    $TF_STATE_KEY
 Role:         arn:aws:iam::$ACCOUNT_ID:role/$ROLE
 
 Add these profiles to ~/.aws/config yourself (merge with existing entries):
@@ -115,7 +117,7 @@ Verify role assumption (IAM changes can take a short time to propagate):
 
 The role has state/lockfile access and the L1 infrastructure permissions.
 Use descriptive names ending in -dev, such as app-dev and postgres-dev.
-Storage buckets: artifacts-dev-$ACCOUNT_ID and access-logs-dev-$ACCOUNT_ID.
+Storage buckets: $ARTIFACTS_BUCKET_NAME and $ACCESS_LOGS_BUCKET_NAME.
 EOF
 
 if ! ROLE_IDENTITY="$(aws --profile terraform-dev --region "$REGION" \
@@ -132,7 +134,7 @@ echo "Initializing Terraform as $ROLE_IDENTITY"
 AWS_PROFILE=terraform-dev terraform -chdir="$SCRIPT_DIR/../infra/envs/dev" init \
   -input=false \
   -backend-config="bucket=$BUCKET" \
-  -backend-config="key=dev/terraform.tfstate" \
+  -backend-config="key=$TF_STATE_KEY" \
   -backend-config="region=$REGION" \
   -backend-config="profile=terraform-dev" \
   -backend-config="use_lockfile=true"

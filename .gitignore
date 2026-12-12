@@ -9,10 +9,10 @@
 crash.log
 crash.*.log
 
-# Ignore local variable files; commit the shared dev settings (no secrets).
+# Deployment configuration stays in GitHub dev variables or ignored local files.
 *.tfvars
 *.tfvars.json
-!/infra/envs/dev/terraform.tfvars
+.config/
 
 # Ignore override files as they are usually used to override resources locally and so
 # are not checked in

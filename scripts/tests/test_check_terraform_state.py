@@ -1,3 +1,4 @@
+import os
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,11 @@ spec.loader.exec_module(state_check)
 
 
 class StateCheckTest(unittest.TestCase):
+    def setUp(self):
+        config = patch.dict(os.environ, {'AWS_ACCOUNT_ID': '123456789012', 'AWS_REGION': 'us-east-1', 'TF_STATE_BUCKET': 'state-test-123456789012', 'TF_STATE_KEY': 'dev/terraform.tfstate', 'TF_ECR_STATE_KEY': 'bootstrap/ecr.tfstate'})
+        config.start()
+        self.addCleanup(config.stop)
+
     def test_counts_managed_resources_only_and_detects_old_ecr_owner(self):
         state = {'version': 4, 'resources': [
             {'mode': 'data', 'instances': [{}]},

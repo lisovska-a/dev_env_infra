@@ -5,10 +5,10 @@ resource "aws_db_subnet_group" "database" {
 }
 
 resource "aws_security_group" "database" {
-  name        = "postgres-dev"
+  name        = var.identifier
   description = "Private PostgreSQL database; backend instances only"
   vpc_id      = var.vpc_id
-  tags        = { Name = "postgres-dev" }
+  tags        = { Name = var.identifier }
 }
 
 resource "aws_vpc_security_group_ingress_rule" "postgres_from_app" {
@@ -21,12 +21,12 @@ resource "aws_vpc_security_group_ingress_rule" "postgres_from_app" {
 }
 
 resource "aws_db_instance" "postgres" {
-  identifier     = "postgres-dev"
+  identifier     = var.identifier
   engine         = "postgres"
   engine_version = var.engine_version
   instance_class = var.instance_class
-  db_name        = "appdb"
-  username       = "dbadmin"
+  db_name        = var.db_name
+  username       = var.username
   port           = 5432
 
   # RDS generates, stores, and rotates the password in Secrets Manager.
@@ -54,5 +54,5 @@ resource "aws_db_instance" "postgres" {
   final_snapshot_identifier   = var.final_snapshot_identifier
   delete_automated_backups    = true
 
-  tags = { Name = "postgres-dev" }
+  tags = { Name = var.identifier }
 }

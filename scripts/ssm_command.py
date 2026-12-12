@@ -1,11 +1,12 @@
 """Small AWS CLI wrapper for noninteractive SSM jobs."""
 import json
+import os
 import subprocess
 import time
 
 
 def aws(*args):
-    result = subprocess.run(['aws', '--region', 'us-east-1', *args, '--output', 'json'],
+    result = subprocess.run(['aws', '--region', os.environ['AWS_REGION'], *args, '--output', 'json'],
                             capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError(result.stderr)

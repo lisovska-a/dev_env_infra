@@ -1,5 +1,5 @@
 resource "aws_iam_role" "application" {
-  name = "app-instance-dev"
+  name = var.instance_role_name
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -8,7 +8,7 @@ resource "aws_iam_role" "application" {
       Action    = "sts:AssumeRole"
     }]
   })
-  tags = { Name = "app-instance-dev" }
+  tags = { Name = var.instance_role_name }
 }
 
 resource "aws_iam_role_policy_attachment" "ssm" {
@@ -41,9 +41,9 @@ resource "aws_iam_role_policy" "ecr_pull" {
 }
 
 resource "aws_iam_instance_profile" "application" {
-  name = "app-instance-dev"
+  name = var.instance_role_name
   role = aws_iam_role.application.name
-  tags = { Name = "app-instance-dev" }
+  tags = { Name = var.instance_role_name }
 }
 
 resource "aws_iam_role_policy" "database_secret" {

@@ -31,3 +31,15 @@ variable "database_secret_arn" {
   description = "Exact RDS-managed secret readable by backend migration commands."
   type        = string
 }
+
+variable "name" {
+  type = string
+}
+
+variable "instance_role_name" {
+  type = string
+}
+
+variable "project_name" {
+  type = string
+}

@@ -3,7 +3,7 @@ locals {
 }
 
 resource "aws_launch_template" "application" {
-  name                   = "app-dev"
+  name                   = var.name
   image_id               = local.ami_id
   instance_type          = "t3.micro"
   update_default_version = true
@@ -40,9 +40,9 @@ resource "aws_launch_template" "application" {
   tag_specifications {
     resource_type = "instance"
     tags = {
-      Name        = "app-dev"
+      Name        = var.name
       Environment = "dev"
-      Project     = "dev_env_infra"
+      Project     = var.project_name
       ManagedBy   = "Terraform"
     }
   }
@@ -52,16 +52,16 @@ resource "aws_launch_template" "application" {
     tags = {
       Name        = "app-root-dev"
       Environment = "dev"
-      Project     = "dev_env_infra"
+      Project     = var.project_name
       ManagedBy   = "Terraform"
     }
   }
 
-  tags = { Name = "app-dev" }
+  tags = { Name = var.name }
 }
 
 resource "aws_autoscaling_group" "application" {
-  name                      = "app-dev"
+  name                      = var.name
   min_size                  = 1
   desired_capacity          = 1
   max_size                  = 1
@@ -89,9 +89,9 @@ resource "aws_autoscaling_group" "application" {
 
   dynamic "tag" {
     for_each = {
-      Name        = "app-dev"
+      Name        = var.name
       Environment = "dev"
-      Project     = "dev_env_infra"
+      Project     = var.project_name
       ManagedBy   = "Terraform"
     }
     content {

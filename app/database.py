@@ -63,7 +63,7 @@ class RDSConnection:
     def __init__(self):
         import boto3
         from botocore.config import Config
-        self.client = boto3.client("secretsmanager", region_name=os.getenv("AWS_DEFAULT_REGION", "us-east-1"),
+        self.client = boto3.client("secretsmanager", region_name=os.environ["AWS_DEFAULT_REGION"],
                                    config=Config(connect_timeout=3, read_timeout=5,
                                                  retries={"mode": "standard", "max_attempts": 1}))
         self.secret = None

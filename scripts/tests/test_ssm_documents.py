@@ -1,3 +1,4 @@
+import os
 """Check the migration parameter boundary and pinned SSM document execution."""
 import base64
 import importlib.util
@@ -17,6 +18,11 @@ spec.loader.exec_module(migration)
 
 
 class DocumentTest(unittest.TestCase):
+    def setUp(self):
+        config = patch.dict(os.environ, {'SSM_MIGRATE_DOCUMENT': 'app-migrate-dev'})
+        config.start()
+        self.addCleanup(config.stop)
+
     def test_migration_sends_data_not_shell_or_connection_settings(self):
         with tempfile.TemporaryDirectory() as folder:
             deployment = Path(folder) / 'deployment.json'

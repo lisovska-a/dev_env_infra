@@ -2,7 +2,7 @@ data "aws_caller_identity" "current" {}
 
 resource "aws_s3_bucket" "storage" {
   for_each      = toset(["artifacts", "access-logs"])
-  bucket        = "${each.key}-dev-${data.aws_caller_identity.current.account_id}"
+  bucket        = each.key == "artifacts" ? var.artifacts_bucket_name : var.access_logs_bucket_name
   force_destroy = true # Disposable dev storage, including object versions.
   tags          = { Name = "${each.key}-dev" }
 }

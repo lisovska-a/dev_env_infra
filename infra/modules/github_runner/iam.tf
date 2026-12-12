@@ -1,17 +1,17 @@
 data "aws_caller_identity" "current" {}
 resource "aws_iam_role" "runner" {
-  name = "github-runner-dev"
+  name = var.name
   assume_role_policy = jsonencode({
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Principal = { Service = "ec2.amazonaws.com" }, Action = "sts:AssumeRole" }]
   })
 }
 resource "aws_iam_instance_profile" "runner" {
-  name = "github-runner-dev"
+  name = var.name
   role = aws_iam_role.runner.name
 }
 resource "aws_iam_role_policy" "runner" {
-  name = "github-runner-dev"
+  name = var.name
   role = aws_iam_role.runner.id
   policy = jsonencode({
     Version = "2012-10-17"

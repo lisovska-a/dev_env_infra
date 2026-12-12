@@ -16,8 +16,8 @@
         "ssm:ListTagsForResource"
       ],
       "Resource": [
-        "arn:aws:ssm:us-east-1:432649419320:document/app-deploy-dev",
-        "arn:aws:ssm:us-east-1:432649419320:document/app-migrate-dev"
+        "arn:aws:ssm:${AWS_REGION}:${AWS_ACCOUNT_ID}:document/${SSM_DEPLOY_DOCUMENT}",
+        "arn:aws:ssm:${AWS_REGION}:${AWS_ACCOUNT_ID}:document/${SSM_MIGRATE_DOCUMENT}"
       ]
     }
   ]

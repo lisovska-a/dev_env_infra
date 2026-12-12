@@ -1,3 +1,5 @@
+> **Deployment configuration:** load the `dev` settings as described in [../github-dev-configuration.md](../github-dev-configuration.md) before using these commands. IAM JSON sources are templates: render them into `.build/policies/` before pasting or applying. No account-specific `.tfvars` is committed.
+
 # ECR and initial-image bootstrap
 
 Run **Create ECR and seed image** manually from `main`. It uses a GitHub-hosted
@@ -6,11 +8,12 @@ explicit bootstrap exception; normal app build/deploy/migrate jobs still run on
 the private worker.
 
 The workflow uses the existing GitHub OIDC provider and a separate role:
-`arn:aws:iam::432649419320:role/ecr-bootstrap-dev`. Its trust requires the immutable
-subject `repo:lisovska-a@209936585/dev_env_infra@1440206898:ref:refs/heads/main` and
-`aud=sts.amazonaws.com`. It intentionally has no environment context, so it works
-with the current default main subject and the prepared repo/ref customization.
-It does not modify the subject settings used by other workflows.
+`arn:aws:iam::${AWS_ACCOUNT_ID}:role/ecr-bootstrap-dev`. Its trust requires the immutable
+subject `${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main` and
+`aud=sts.amazonaws.com`. A configuration job reads non-secret values from `dev`;
+the AWS job keeps its existing main-ref OIDC subject. Existing trust relationships
+do not need changing just to load these values. See the configuration guide for
+the separate, coordinated trust-hardening procedure.
 
 ## One-time IAM setup
 
@@ -74,7 +77,7 @@ than overwriting a scanned release.
 
 ## State ownership and cleanup
 
-ECR now belongs only to `bootstrap/ecr.tfstate` in the existing remote state
+ECR now belongs only to `${TF_ECR_STATE_KEY}` in the existing remote state
 bucket. `infra/envs/dev` reads it through `data.aws_ecr_repository.application`;
 its outputs remain available to older commands. A normal workload destroy now
 preserves the repository and seed image. For automated cleanup use the main-only hosted workflow:
@@ -96,7 +99,9 @@ For manual workload-and-image cleanup:
 export AWS_PROFILE=terraform-dev
 # Initialize the workload backend as documented in the main README first.
 terraform -chdir=infra/envs/dev destroy
-terraform -chdir=infra/bootstrap/ecr init -reconfigure -lockfile=readonly
+terraform -chdir=infra/bootstrap/ecr init -reconfigure -lockfile=readonly \
+  -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$TF_ECR_STATE_KEY" \
+  -backend-config="region=$AWS_REGION" -backend-config=use_lockfile=true
 terraform -chdir=infra/bootstrap/ecr destroy
 ```
 
@@ -109,7 +114,7 @@ until all Terraform work is finished. IAM-role retirement is separate manual
 cleanup; the ECR state does not manage the OIDC role.
 
 The last verified workload state was empty after the earlier teardown. If an
-older environment still owns ECR in `dev/terraform.tfstate`, **do not run the new
+older environment still owns ECR in `${TF_STATE_KEY}`, **do not run the new
 workflow yet**. Back up the remote state securely, pause other Terraform runs,
 and hand off the existing repository without deleting it:
 
@@ -118,7 +123,9 @@ export AWS_PROFILE=terraform-dev
 # Only if this address actually exists in the old state:
 terraform -chdir=infra/envs/dev state list
 terraform -chdir=infra/envs/dev state rm 'module.ecr.aws_ecr_repository.app'
-terraform -chdir=infra/bootstrap/ecr init -reconfigure -lockfile=readonly
+terraform -chdir=infra/bootstrap/ecr init -reconfigure -lockfile=readonly \
+  -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$TF_ECR_STATE_KEY" \
+  -backend-config="region=$AWS_REGION" -backend-config=use_lockfile=true
 terraform -chdir=infra/bootstrap/ecr import 'module.ecr.aws_ecr_repository.app' app-image-dev
 ```
 

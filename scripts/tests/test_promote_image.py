@@ -65,8 +65,8 @@ class PromotionTest(unittest.TestCase):
                 "archive_sha256": hashlib.sha256(archive).hexdigest(),
             }))
             argv = ["promote-image.py", folder,
-                    "432649419320.dkr.ecr.us-east-1.amazonaws.com/app-image-dev"]
-            with patch.object(sys, "argv", argv), patch.dict(os.environ, {"SOURCE_SHA": sha}), \
+                    "123456789012.dkr.ecr.us-east-1.amazonaws.com/app-image-dev"]
+            with patch.object(sys, "argv", argv), patch.dict(os.environ, {"SOURCE_SHA": sha, "AWS_ACCOUNT_ID": "123456789012", "AWS_REGION": "us-east-1", "ECR_REPOSITORY_NAME": "app-image-dev"}), \
                     patch.object(promote, "run", side_effect=command), \
                     patch.object(promote.subprocess, "run", side_effect=subprocess_run), \
                     contextlib.redirect_stdout(io.StringIO()):

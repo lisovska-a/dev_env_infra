@@ -8,7 +8,7 @@
         "s3:GetBucketLocation",
         "s3:ListBucket"
       ],
-      "Resource": "arn:aws:s3:::terraform-state-dev-432649419320"
+      "Resource": "arn:aws:s3:::${TF_STATE_BUCKET}"
     },
     {
       "Sid": "ECRBootstrapStateOnly",
@@ -17,7 +17,7 @@
         "s3:GetObject",
         "s3:PutObject"
       ],
-      "Resource": "arn:aws:s3:::terraform-state-dev-432649419320/bootstrap/ecr.tfstate"
+      "Resource": "arn:aws:s3:::${TF_STATE_BUCKET}/${TF_ECR_STATE_KEY}"
     },
     {
       "Sid": "ECRBootstrapLockOnly",
@@ -27,7 +27,7 @@
         "s3:PutObject",
         "s3:DeleteObject"
       ],
-      "Resource": "arn:aws:s3:::terraform-state-dev-432649419320/bootstrap/ecr.tfstate.tflock"
+      "Resource": "arn:aws:s3:::${TF_STATE_BUCKET}/${TF_ECR_STATE_KEY}.tflock"
     },
     {
       "Sid": "RegistryLogin",
@@ -60,7 +60,7 @@
         "ecr:CompleteLayerUpload",
         "ecr:PutImage"
       ],
-      "Resource": "arn:aws:ecr:us-east-1:432649419320:repository/app-image-dev"
+      "Resource": "arn:aws:ecr:${AWS_REGION}:${AWS_ACCOUNT_ID}:repository/${ECR_REPOSITORY_NAME}"
     }
   ]
 }

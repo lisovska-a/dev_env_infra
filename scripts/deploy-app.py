@@ -43,7 +43,7 @@ def main():
         if time.monotonic() >= deadline:
             raise TimeoutError('App ASG/SSM did not become ready within 20 minutes')
         time.sleep(10)
-    document_name = 'app-deploy-dev'
+    document_name = os.environ['SSM_DEPLOY_DOCUMENT']
     document = aws('ssm', 'describe-document', '--name', document_name,
                    '--document-version', '$DEFAULT')['Document']
     version = document['DocumentVersion']

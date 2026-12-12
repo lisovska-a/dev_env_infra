@@ -22,15 +22,13 @@ exec > >(tee "$LOG_FILE") 2>&1
 trap 'echo "Publish failed. See $LOG_FILE" >&2' ERR
 
 # ECR has its own bootstrap state; no workload Terraform init is required.
-REGION="${AWS_REGION:-us-east-1}"
-REPOSITORY_NAME="${ECR_REPOSITORY_NAME:-app-image-dev}"
+REGION="${AWS_REGION:?Load dev configuration first}"
+REPOSITORY_NAME="${ECR_REPOSITORY_NAME:?Load dev configuration first}"
 REPOSITORY_URL="$(aws --profile "$PROFILE" --region "$REGION" ecr describe-repositories \
   --repository-names "$REPOSITORY_NAME" --query 'repositories[0].repositoryUri' --output text)"
 REGISTRY="${REPOSITORY_URL%%/*}"
 REPOSITORY_NAME="${REPOSITORY_URL#*/}"
-if [[ "$REGISTRY" =~ ^432649419320\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com$ ]]; then
-  REGION="${BASH_REMATCH[1]}"
-else
+if [[ "$REGISTRY" != "${AWS_ACCOUNT_ID:?Load dev configuration first}.dkr.ecr.${REGION}.amazonaws.com" ]]; then
   echo "Unexpected registry: $REGISTRY" >&2
   exit 1
 fi

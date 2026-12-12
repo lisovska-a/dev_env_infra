@@ -9,12 +9,12 @@ terraform {
 
 provider "aws" {
   region              = var.aws_region
-  allowed_account_ids = ["432649419320"]
+  allowed_account_ids = [var.aws_account_id]
 
   default_tags {
     tags = {
       Environment = "dev"
-      Project     = "dev_env_infra"
+      Project     = var.project_name
       ManagedBy   = "Terraform"
     }
   }

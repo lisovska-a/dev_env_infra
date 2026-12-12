@@ -22,6 +22,8 @@ elif command == 'curl':
 elif command == 'docker':
     if args[:1] == ['--config']:
         args = args[2:]
+    if args[:1] == ['login']:
+        sys.stdin.read()  # Consume the piped password like the real Docker client.
     if args[:2] == ['image', 'inspect']:
         print(json.dumps([{'Id': 'sha256:new'}]))
     elif args[:2] == ['container', 'inspect']:
@@ -63,11 +65,11 @@ class DeployShellTest(unittest.TestCase):
                 script = script.replace('/var/lock/app-dev-deploy.lock', str(root / 'deploy.lock'))
                 script = script.replace('/etc/app-dev/runtime.env', str(root / 'runtime.env'))
                 (root / 'runtime.env').write_text('APP_ENV=production\nDB_HOST=database.example\n')
-                env = {**os.environ, 'PATH': f"{root}:{os.environ['PATH']}", 'HOST_STATE': str(state)}
+                env = {**os.environ, 'PATH': f"{root}:{os.environ['PATH']}", 'HOST_STATE': str(state), 'APP_REPOSITORY_URL': '123456789012.dkr.ecr.us-east-1.amazonaws.com/app-image-dev'}
                 if failure:
                     env[failure] = '1'
                 result = subprocess.run(['bash', '-s', '--',
-                    '432649419320.dkr.ecr.us-east-1.amazonaws.com/app-image-dev@sha256:' + 'a' * 64,
+                    '123456789012.dkr.ecr.us-east-1.amazonaws.com/app-image-dev@sha256:' + 'a' * 64,
                     'us-east-1'], input=script, text=True, capture_output=True, env=env)
                 actual = json.loads(state.read_text())
                 if failure:

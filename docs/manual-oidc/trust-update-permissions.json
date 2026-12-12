@@ -8,8 +8,8 @@
         "iam:UpdateAssumeRolePolicy"
       ],
       "Resource": [
-        "arn:aws:iam::432649419320:role/terraform-plan-dev",
-        "arn:aws:iam::432649419320:role/terraform-ci-apply-dev"
+        "${TF_PLAN_ROLE_ARN}",
+        "${TF_APPLY_ROLE_ARN}"
       ]
     }
   ]

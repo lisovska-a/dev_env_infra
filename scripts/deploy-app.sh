@@ -3,7 +3,9 @@
 set -euo pipefail
 IMAGE="$1"
 REGION="$2"
-[[ "$IMAGE" =~ ^432649419320\.dkr\.ecr\.us-east-1\.amazonaws\.com/[a-z0-9_./-]+@sha256:[a-f0-9]{64}$ ]]
+# Terraform fixes the expected repository in the custom document, not the caller.
+[[ "$IMAGE" == "${APP_REPOSITORY_URL:?Missing expected ECR repository}"@sha256:* ]]
+[[ "${IMAGE##*@}" =~ ^sha256:[a-f0-9]{64}$ ]]
 # Avoid racing first-boot Docker setup or another deployment.
 if ! cloud-init status --wait; then
   cloud-init status --long || true

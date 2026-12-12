@@ -8,12 +8,12 @@ terraform {
 }
 
 provider "aws" {
-  region              = "us-east-1"
-  allowed_account_ids = ["432649419320"]
+  region              = var.aws_region
+  allowed_account_ids = [var.aws_account_id]
   default_tags {
     tags = {
       Environment = "dev"
-      Project     = "dev_env_infra"
+      Project     = var.project_name
       ManagedBy   = "Terraform"
     }
   }
@@ -22,7 +22,7 @@ provider "aws" {
 module "ecr" {
   source = "../../modules/ecr"
 
-  repository_name = "app-image-dev"
+  repository_name = var.repository_name
   force_delete    = true
 }
 
@@ -32,4 +32,20 @@ output "repository_url" {
 
 output "repository_arn" {
   value = module.ecr.repository_arn
+}
+
+variable "aws_region" {
+  type = string
+}
+
+variable "aws_account_id" {
+  type = string
+}
+
+variable "project_name" {
+  type = string
+}
+
+variable "repository_name" {
+  type = string
 }

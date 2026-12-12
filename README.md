@@ -1,3 +1,5 @@
+> **Deployment configuration:** load the `dev` settings as described in [docs/github-dev-configuration.md](docs/github-dev-configuration.md) before using these commands. IAM JSON sources are templates: render them into `.build/policies/` before pasting or applying. No account-specific `.tfvars` is committed.
+
 # dev_env_infra
 
 Bootstrap and remote Terraform backend for the dev environment.
@@ -7,8 +9,8 @@ Bootstrap and remote Terraform backend for the dev environment.
 
 commands for firtst start after bootstrap
 
-The script creates the `terraform-state-dev-432649419320` S3 bucket and `terraform-deploy-dev` in
-account `432649419320`.
+The script creates the `${TF_STATE_BUCKET}` S3 bucket and `terraform-deploy-dev` in
+account `${AWS_ACCOUNT_ID}`.
 
 Before running:
 
@@ -16,9 +18,9 @@ Before running:
 - Install Terraform 1.10 or newer.
 - Attach `SignInLocalDevelopmentAccess`, `PetProjectBootstrap`, and
   `PetProjectAssumeTerraformRole` to that user, as discussed during account setup.
-- Set the bucket ARN in `PetProjectBootstrap` to `arn:aws:s3:::terraform-state-dev-432649419320`.
+- Set the bucket ARN in `PetProjectBootstrap` to `arn:aws:s3:::${TF_STATE_BUCKET}`.
 - Update the role ARN in both your bootstrap and assume-role policies to
-  `arn:aws:iam::432649419320:role/terraform-deploy-dev`. Your existing policy names
+  `arn:aws:iam::${AWS_ACCOUNT_ID}:role/terraform-deploy-dev`. Your existing policy names
   can remain unchanged; descriptive replacements would be `bootstrap-dev` and
   `assume-terraform-dev` if you recreate those policies. Keep using the existing
   `BootstrapUser` and its `bootstrap` login profile.
@@ -26,18 +28,18 @@ Before running:
   region consistently. Alternatively, omit `AWS_REGION` to use the profile's region.
 
 ```bash
-AWS_PROFILE=bootstrap AWS_REGION=eu-central-1 bash scripts/bootstrap.sh
+AWS_PROFILE=bootstrap bash scripts/bootstrap.sh
 ```
 
 The script can be rerun. It reuses the bucket and role and reapplies their
 configuration. It stops if the bucket is inaccessible or in a different region.
 If the globally unique bucket name is already taken, choose another name and
-update the script, JSON policies, and your user's bootstrap policy consistently.
+update the dev variables, re-render the JSON policies, and update your user's bootstrap policy consistently.
 
 The bucket has versioning, SSE-S3 encryption, blocked public access, disabled
 ACLs, and a policy requiring HTTPS. The role trusts only `BootstrapUser` and
 has separate inline policies for state access and L1 infrastructure management.
-State access is limited to `dev/terraform.tfstate` and its `.tflock` object.
+State access is limited to `${TF_STATE_KEY}` and its `.tflock` object.
 
 `scripts/policies/terraform-infra.json` covers VPC/subnets/routes/NAT/security
 groups, EC2 launch templates and instances, the backend ASG, ALB, PostgreSQL RDS
@@ -49,11 +51,11 @@ Use descriptive names ending in `-dev`, such as `vpc-dev`, `app-dev`, `alb-dev`,
 `postgres-dev`, `db-subnets-dev`, `app-instance-dev`, and `app-image-dev`. For
 subnets include the AZ before the environment suffix, such as `app-a-dev`.
 Final snapshot identifiers also end in `-dev`. S3 bucket names add the account ID
-for uniqueness: `terraform-state-dev-432649419320`, `artifacts-dev-432649419320`,
-and `access-logs-dev-432649419320`. The infrastructure policy allows management
+for uniqueness: `${TF_STATE_BUCKET}`, `${ARTIFACTS_BUCKET_NAME}`,
+and `${ACCESS_LOGS_BUCKET_NAME}`. The infrastructure policy allows management
 of only the last two storage buckets; state access is granted separately.
 IAM roles and profiles use the default `/` path. Resource ARNs
-are scoped to account `432649419320` where supported; regions remain unrestricted
+are scoped to account `${AWS_ACCOUNT_ID}` where supported; regions remain unrestricted
 so bootstrap can use your chosen region. EC2 write access covers the listed
 operations throughout this account because networking resource IDs are generated.
 Read/discovery operations and ECR authentication use `Resource: "*"` where needed.
@@ -88,8 +90,8 @@ only if you need to rerun setup or change the role's policies.
 
 ## Later Terraform use and cleanup
 
-Use Terraform 1.10 or newer with the S3 backend, bucket `terraform-state-dev-432649419320`, key
-`dev/terraform.tfstate`, the chosen region, and `use_lockfile = true`.
+Use Terraform 1.10 or newer with the S3 backend, bucket `${TF_STATE_BUCKET}`, key
+`${TF_STATE_KEY}`, the chosen region, and `use_lockfile = true`.
 Select `AWS_PROFILE=terraform-dev` for both the backend and AWS provider.
 Bootstrap handles initialization. Planning and applying remain manual steps.
 Initialization alone does not provision application infrastructure or necessarily
@@ -240,7 +242,7 @@ Results are saved under the ignored `.build/` directory:
 - `image-uri-<tag>.txt`: a copy for this publication.
 
 The image reference is a Docker URI, not a browser link:
-`432649419320.dkr.ecr.us-east-1.amazonaws.com/app-image-dev:latest`.
+`${AWS_ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com/app-image-dev:latest`.
 The digest is printed in the log for reference; no image URI needs copying into Terraform.
 If publishing fails, consult that run's log; an older `image-uri.txt` may remain.
 
@@ -260,9 +262,9 @@ IMDSv2, and use an encrypted 12 GiB gp3 root volume removed on termination.
 The role has SSM core permissions and pull-only access to the app ECR repository.
 
 The default AMI lookup selects the latest official Ubuntu 24.04 LTS amd64 image owned
-by `099720109477`. Set `ami_id` in `terraform.tfvars` to the selected output ID if
+by `099720109477`. Set `ami_id` in `TF_SETTINGS_JSON` to the selected output ID if
 you want to keep subsequent AMI releases from changing your launch template.
-Only `repository_name` is configured in `terraform.tfvars`. Terraform passes the
+`ECR_REPOSITORY_NAME` is configured in the dev environment. Terraform passes the
 repository URL to user data, which pulls `:latest` on first boot. New launch-template
 versions trigger an instance refresh. With capacity one and refresh minimum health zero,
 updates can interrupt service. Terraform waits up to 20 minutes for one healthy
@@ -357,7 +359,7 @@ creates a new launch-template version and refreshes the instance.
 
 `infra/modules/db` declares `postgres-dev`, a PostgreSQL 17 RDS DB instance with
 `db.t3.micro`, 20 GiB of encrypted gp3 storage, and seven days of automated backup
-retention. These settings are in the dev `terraform.tfvars` file. `db_multi_az = true`
+retention. These settings are in the dev `TF_SETTINGS_JSON` variable. `db_multi_az = true`
 provisions a synchronous standby in another AZ; this is one Multi-AZ DB instance
 deployment, not two separately managed Terraform DB resources. The standby is
 for failover and does not provide a separate read endpoint. Multi-AZ provisions
@@ -432,7 +434,7 @@ if installation fails. ASG EC2 health does **not** check GitHub registration;
 Terraform apply succeeding does not prove the runner is online.
 
 The existing private `app-image-dev` ECR repository is reused. The new storage
-module creates `artifacts-dev-432649419320` and `access-logs-dev-432649419320`,
+module creates `${ARTIFACTS_BUCKET_NAME}` and `${ACCESS_LOGS_BUCKET_NAME}`,
 with public access blocked, TLS required, SSE-S3 encryption, and artifact
 versioning. S3 server access logs from the artifact bucket go to the separate log
 bucket; this does not enable ALB access logging. Log delivery is best effort.
@@ -442,14 +444,14 @@ access Terraform state, DB credentials, or the log bucket through its role.
 Before enabling the worker:
 
 1. In GitHub settings, create an expiring **fine-grained personal access token**
-   restricted to `lisovska-a/dev_env_infra`, with repository **Administration:
+   restricted to `${REPOSITORY}`, with repository **Administration:
    Read and write**. Your GitHub identity must administer this repository.
 2. In AWS Systems Manager → Parameter Store (region `us-east-1`), use an
    authorized administrator to create `/dev/github/runner-token` as
    **SecureString**, using the default `aws/ssm` key. Store the GitHub token as its
    value. Do not paste it into Terraform, user data, terminal commands, or Git.
    Terraform intentionally does not create/read this secret parameter.
-3. Set `enable_github_runner = true` in `infra/envs/dev/terraform.tfvars`. Review
+3. Set `enable_github_runner` to `true` in dev `TF_SETTINGS_JSON`. Review
    `github_repository` and `github_token_parameter_name` there.
 4. Run normal init/plan/apply with `AWS_PROFILE=terraform-dev` and check GitHub →
    repository Settings → Actions → Runners for `github-runner-dev` to be **Idle**.
@@ -638,9 +640,9 @@ performed against AWS for these changes.
 ### Mentor review: implemented versus demonstrated
 
 The last verified infrastructure run is
-[47145552642](https://github.com/lisovska-a/dev_env_infra/actions/runs/47145552642)
+[47145552642](https://github.com/${REPOSITORY}/actions/runs/47145552642)
 and the last verified app deployment is
-[47157162899](https://github.com/lisovska-a/dev_env_infra/actions/runs/47157162899).
+[47157162899](https://github.com/${REPOSITORY}/actions/runs/47157162899).
 That app run published and deployed `v1.1` with passing dependency/image scans,
 SSM container replacement and an ALB health check. These runs precede the new
 migration and manual rollback jobs; they are not evidence that those jobs ran.

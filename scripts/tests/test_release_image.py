@@ -1,3 +1,4 @@
+import os
 import importlib.util
 from pathlib import Path
 import sys
@@ -11,6 +12,11 @@ spec.loader.exec_module(release)
 
 
 class RollbackTest(unittest.TestCase):
+    def setUp(self):
+        config = patch.dict(os.environ, {'ECR_REPOSITORY_NAME': 'test-images-dev', 'APP_ASG_NAME': 'test-app-dev', 'ALB_NAME': 'test-alb-dev'})
+        config.start()
+        self.addCleanup(config.stop)
+
     def test_missing_marker_explains_release_eligibility(self):
         with patch.object(release, 'aws', return_value={'images': []}):
             with self.assertRaisesRegex(ValueError, 'migration, and health checks succeed'):

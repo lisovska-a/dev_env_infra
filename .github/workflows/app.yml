@@ -14,6 +14,8 @@ on:
       - "scripts/release-image.py"
       - "scripts/tests/**"
       - ".github/workflows/app.yml"
+      - ".github/actions/dev-config/**"
+      - "scripts/configure-dev.py"
   workflow_dispatch:
 
 permissions:
@@ -29,11 +31,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  AWS_REGION: us-east-1
   AWS_EC2_METADATA_DISABLED: 'true'
-  ECR_REPOSITORY_NAME: app-image-dev
-  APP_ASG_NAME: app-dev
-  ALB_NAME: alb-dev
 
 jobs:
   test:
@@ -213,14 +211,18 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Load dev environment configuration
+        uses: ./.github/actions/dev-config
+        with:
+          variables: ${{ toJSON(vars) }}
       - name: Assume deployment role using GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::432649419320:role/terraform-ci-apply-dev
+          role-to-assume: ${{ env.TF_APPLY_ROLE_ARN }}
           role-session-name: github-app-${{ github.run_id }}
           role-duration-seconds: 7200
           aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: '432649419320'
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           audience: sts.amazonaws.com
           unset-current-credentials: true
       - name: Download the scanned image artifact
@@ -290,12 +292,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Load dev environment configuration
+        uses: ./.github/actions/dev-config
+        with:
+          variables: ${{ toJSON(vars) }}
       - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::432649419320:role/terraform-ci-apply-dev
+          role-to-assume: ${{ env.TF_APPLY_ROLE_ARN }}
           role-session-name: github-migrate-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: '432649419320'
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           unset-current-credentials: true
       - uses: actions/download-artifact@v4
         with:

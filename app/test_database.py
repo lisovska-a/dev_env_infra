@@ -16,7 +16,7 @@ class DatabaseTest(unittest.TestCase):
             {"SecretString": '{"username":"dbadmin","password":"new-test-value"}'},
         ]
         connection = object()
-        with patch.dict(os.environ, {"DB_HOST": "postgres.example", "DB_SECRET_ARN": "test-secret-arn",
+        with patch.dict(os.environ, {"AWS_DEFAULT_REGION": "us-east-1", "DB_HOST": "postgres.example", "DB_SECRET_ARN": "test-secret-arn",
                                       "DB_SSLROOTCERT": "/test/rds.pem"}), \
                 patch("boto3.client", return_value=client), \
                 patch("psycopg.connect", side_effect=[psycopg.OperationalError("connection rejected"), connection, connection]) as connect:

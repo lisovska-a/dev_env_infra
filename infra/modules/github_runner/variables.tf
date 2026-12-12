@@ -11,3 +11,7 @@ variable "ami_id" {
   type    = string
   default = null
 }
+
+variable "name" {
+  type = string
+}

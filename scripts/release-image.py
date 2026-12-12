@@ -9,11 +9,8 @@ import sys
 import tempfile
 from ssm_command import aws
 
-REPOSITORY = 'app-image-dev'
-
-
 def image_for(tag):
-    images = aws('ecr', 'batch-get-image', '--repository-name', REPOSITORY,
+    images = aws('ecr', 'batch-get-image', '--repository-name', os.environ['ECR_REPOSITORY_NAME'],
                  '--image-ids', f'imageTag={tag}').get('images', [])
     if len(images) != 1:
         if tag.startswith('deployed-'):
@@ -32,12 +29,12 @@ def tag_image(image, tag):
     with tempfile.TemporaryDirectory() as folder:
         manifest = Path(folder) / 'manifest.json'
         manifest.write_text(image['imageManifest'])
-        aws('ecr', 'put-image', '--repository-name', REPOSITORY, '--image-tag', tag,
+        aws('ecr', 'put-image', '--repository-name', os.environ['ECR_REPOSITORY_NAME'], '--image-tag', tag,
             '--image-manifest', f'file://{manifest}')
 
 
 def health(path='/health'):
-    lb = aws('elbv2', 'describe-load-balancers', '--names', 'alb-dev')['LoadBalancers'][0]
+    lb = aws('elbv2', 'describe-load-balancers', '--names', os.environ['ALB_NAME'])['LoadBalancers'][0]
     url = f"http://{lb['DNSName']}{path}"
     subprocess.run(['curl', '--fail', '--show-error', '--retry', '12', '--retry-all-errors',
                     '--retry-delay', '5', '--max-time', '10', url], check=True)
@@ -48,7 +45,7 @@ def mark_good(metadata):
     image = image_for(version)
     if image['imageId']['imageDigest'] != metadata['digest']:
         raise ValueError('Release version and deployed digest differ')
-    result = aws('ecr', 'batch-get-image', '--repository-name', REPOSITORY,
+    result = aws('ecr', 'batch-get-image', '--repository-name', os.environ['ECR_REPOSITORY_NAME'],
                  '--image-ids', f'imageTag=deployed-{version}')
     existing = result.get('images', [])
     if existing:
@@ -63,14 +60,14 @@ def rollback(version):
     digest = image['imageId']['imageDigest']
     if image_for(version)['imageId']['imageDigest'] != digest:
         raise ValueError('Version does not match known-good marker')
-    repository = aws('ecr', 'describe-repositories', '--repository-names', REPOSITORY)['repositories'][0]
+    repository = aws('ecr', 'describe-repositories', '--repository-names', os.environ['ECR_REPOSITORY_NAME'])['repositories'][0]
     metadata = {'version': version, 'digest': digest,
                 'image_uri': f"{repository['repositoryUri']}@{digest}"}
     with tempfile.TemporaryDirectory() as folder:
         release = Path(folder) / 'promotion.json'
         release.write_text(json.dumps(metadata))
         subprocess.run([sys.executable, str(Path(__file__).with_name('deploy-app.py')),
-                        str(release), 'app-dev'], check=True)
+                        str(release), os.environ['APP_ASG_NAME']], check=True)
         health()
         latest = image_for('latest')
         if latest['imageId']['imageDigest'] != digest:

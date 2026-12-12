@@ -11,3 +11,11 @@ variable "app_security_group_id" {
   description = "Existing app SG; receive HTTP only from the ALB SG."
   type        = string
 }
+
+variable "name" {
+  type = string
+}
+
+variable "target_group_name" {
+  type = string
+}

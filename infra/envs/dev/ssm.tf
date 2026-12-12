@@ -9,7 +9,7 @@ locals {
 }
 
 resource "aws_ssm_document" "deploy_application" {
-  name            = "app-deploy-dev"
+  name            = var.ssm_deploy_document
   document_type   = "Command"
   document_format = "JSON"
   target_type     = "/AWS::EC2::Instance"
@@ -27,6 +27,7 @@ resource "aws_ssm_document" "deploy_application" {
         runCommand = [join("\n", [
           "#!/bin/bash",
           "set -eu",
+          "export APP_REPOSITORY_URL=\"${local.repository_url}\"",
           "set -- \"$SSM_ImageUri\" \"${var.aws_region}\"",
           "install -d -m 0750 /etc/app-dev",
           "cat > /etc/app-dev/runtime.env <<'APP_RUNTIME_ENV'\n${local.app_runtime_environment}\nAPP_RUNTIME_ENV",
@@ -37,11 +38,11 @@ resource "aws_ssm_document" "deploy_application" {
     }]
   })
 
-  tags = { Name = "app-deploy-dev" }
+  tags = { Name = var.ssm_deploy_document }
 }
 
 resource "aws_ssm_document" "migrate_database" {
-  name            = "app-migrate-dev"
+  name            = var.ssm_migrate_document
   document_type   = "Command"
   document_format = "JSON"
   target_type     = "/AWS::EC2::Instance"
@@ -68,6 +69,7 @@ resource "aws_ssm_document" "migrate_database" {
         runCommand = [templatefile("${path.module}/../../templates/migrate-db.sh.tftpl", {
           # Connection metadata is fixed by Terraform, not supplied by the caller.
           database_config = base64encode(jsonencode({
+            region     = var.aws_region
             host       = module.db.address
             port       = module.db.port
             database   = module.db.db_name
@@ -79,5 +81,5 @@ resource "aws_ssm_document" "migrate_database" {
     }]
   })
 
-  tags = { Name = "app-migrate-dev" }
+  tags = { Name = var.ssm_migrate_document }
 }

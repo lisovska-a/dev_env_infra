@@ -9,7 +9,7 @@
         "iam:UpdateAssumeRolePolicy",
         "iam:PutRolePolicy"
       ],
-      "Resource": "arn:aws:iam::432649419320:role/ecr-bootstrap-dev"
+      "Resource": "${ECR_BOOTSTRAP_ROLE_ARN}"
     }
   ]
 }

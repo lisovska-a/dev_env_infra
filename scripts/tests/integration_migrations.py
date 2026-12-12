@@ -18,7 +18,7 @@ def local_connect(**kwargs):
 
 
 def main():
-    config = {'host': 'unused', 'port': 5432, 'database': 'migration_test', 'secret_arn': 'test',
+    config = {'region': 'us-east-1', 'host': 'unused', 'port': 5432, 'database': 'migration_test', 'secret_arn': 'test',
               'migrations': {'001_create_notes.sql': Path('app/migrations/001_create_notes.sql').read_text()}}
     with patch.object(migration.subprocess, 'check_output', return_value=json.dumps(
             {'username': 'test', 'password': 'not-a-real-credential'})), \

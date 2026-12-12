@@ -1,8 +1,8 @@
 resource "aws_security_group" "alb" {
-  name        = "alb-dev"
+  name        = var.name
   description = "Public HTTP entry point"
   vpc_id      = var.vpc_id
-  tags        = { Name = "alb-dev" }
+  tags        = { Name = var.name }
 }
 
 resource "aws_vpc_security_group_ingress_rule" "http" {
@@ -33,16 +33,16 @@ resource "aws_vpc_security_group_ingress_rule" "application_from_alb" {
 }
 
 resource "aws_lb" "application" {
-  name               = "alb-dev"
+  name               = var.name
   internal           = false
   load_balancer_type = "application"
   security_groups    = [aws_security_group.alb.id]
   subnets            = var.public_subnet_ids
-  tags               = { Name = "alb-dev" }
+  tags               = { Name = var.name }
 }
 
 resource "aws_lb_target_group" "application" {
-  name                 = "app-targets-dev"
+  name                 = var.target_group_name
   vpc_id               = var.vpc_id
   target_type          = "instance"
   port                 = 8000
@@ -59,7 +59,7 @@ resource "aws_lb_target_group" "application" {
     unhealthy_threshold = 3
   }
 
-  tags = { Name = "app-targets-dev" }
+  tags = { Name = var.target_group_name }
 }
 
 resource "aws_lb_listener" "http" {

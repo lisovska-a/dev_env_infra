@@ -4,7 +4,7 @@
     {
       "Effect": "Allow",
       "Principal": {
-        "Federated": "arn:aws:iam::432649419320:oidc-provider/token.actions.githubusercontent.com"
+        "Federated": "arn:aws:iam::${AWS_ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"
       },
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
@@ -13,8 +13,8 @@
         },
         "StringLike": {
           "token.actions.githubusercontent.com:sub": [
-            "repo:lisovska-a@209936585/dev_env_infra@1440206898:ref:refs/heads/main",
-            "repo:lisovska-a@209936585/dev_env_infra@1440206898:ref:refs/pull/*/merge"
+            "${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main",
+            "${OIDC_SUBJECT_PREFIX}:ref:refs/pull/*/merge"
           ]
         }
       }
