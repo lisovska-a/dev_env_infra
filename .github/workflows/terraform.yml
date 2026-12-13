@@ -12,6 +12,8 @@ on:
       # These scripts are embedded in the Terraform-managed SSM documents.
       - "scripts/deploy-app.sh"
       - "scripts/bootstrap-app.sh"
+      - "scripts/check-app-bootstrap.py"
+      - "scripts/ssm_command.py"
       - "scripts/migrate-db-remote.py"
       - ".github/workflows/terraform.yml"
       - ".github/actions/dev-config/**"
@@ -181,6 +183,10 @@ jobs:
         run: terraform plan -parallelism=2 -lock-timeout=5m -out=deploy.tfplan
       - name: Terraform apply
         run: terraform apply -parallelism=2 -lock-timeout=5m deploy.tfplan
+      - name: Verify State Manager backend bootstrap
+        run: |
+          association_id=$(terraform output -json ssm_documents | python3 -c 'import json, sys; print(json.load(sys.stdin)["bootstrap"]["association_id"])')
+          python3 ../../../scripts/check-app-bootstrap.py "$association_id"
       - name: Remove local plans and cached backend
         if: always()
         run: |

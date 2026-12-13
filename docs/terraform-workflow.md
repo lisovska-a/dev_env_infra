@@ -315,6 +315,10 @@ the app instances do not exist yet, and ASG creation subsequently waits for
 healthy ALB targets. Waiting for instances in the association while making ASG
 depend on it would create a deployment deadlock. Normal app delivery and migrations
 remain separate documents/jobs. The SSM document cannot install its own missing agent.
+After apply, `scripts/check-app-bootstrap.py` requires a successful execution of
+the association's current version. ALB health alone can recover after a failed
+bootstrap check, so it is not sufficient evidence of State Manager success. A
+failed execution prints bounded command output and fails the infrastructure job.
 Instances need their SSM instance profile and HTTPS connectivity to SSM via NAT
 or interface endpoints. The existing app role supplies ECR pull and DB-secret
 read access; callers do not pass AWS credentials or passwords.

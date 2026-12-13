@@ -48,6 +48,6 @@ else
     --cap-drop ALL --security-opt no-new-privileges=true \
     --log-opt max-size=10m --log-opt max-file=3 "$IMAGE"
 fi
-curl --fail --show-error --retry 15 --retry-connrefused --retry-delay 2 \
+curl --fail --show-error --retry 15 --retry-all-errors --retry-delay 2 \
   --max-time 3 http://127.0.0.1:8000/health
 echo 'Backend bootstrap complete; database migrations run separately in App dev.'
