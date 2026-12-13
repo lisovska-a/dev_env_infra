@@ -12,6 +12,7 @@ on:
       - "scripts/migrate-db*.py"
       - "scripts/ssm_command.py"
       - "scripts/release-image.py"
+      - "scripts/publish-release-status.py"
       - "scripts/app_url.py"
       - "scripts/tests/**"
       - ".github/workflows/app.yml"
@@ -307,6 +308,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      deployments: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -341,6 +343,10 @@ jobs:
         run: python3 scripts/migrate-db.py "$RUNNER_TEMP/app-migration/deployment.json"
       - name: Verify health and mark release as known-good
         run: python3 scripts/release-image.py mark-good "$RUNNER_TEMP/app-migration/promotion.json"
+      - name: Record verified release for README badges
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish-release-status.py deploy "$RUNNER_TEMP/app-migration/promotion.json"
       - name: Clean up release metadata
         if: always()
         run: rm -rf "$RUNNER_TEMP/app-migration"

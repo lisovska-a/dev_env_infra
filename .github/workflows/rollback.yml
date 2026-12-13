@@ -29,6 +29,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      deployments: write
     env:
       AWS_EC2_METADATA_DISABLED: 'true'
       RELEASE_VERSION: ${{ inputs.version }}
@@ -49,4 +50,13 @@ jobs:
           allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           unset-current-credentials: true
       - name: Redeploy known-good digest and restore latest
+        env:
+          RELEASE_METADATA_FILE: ${{ runner.temp }}/rollback-release.json
         run: python3 scripts/release-image.py rollback "$RELEASE_VERSION"
+      - name: Record rolled-back release for README badges
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish-release-status.py rollback "$RUNNER_TEMP/rollback-release.json"
+      - name: Remove release metadata
+        if: always()
+        run: rm -f "$RUNNER_TEMP/rollback-release.json"

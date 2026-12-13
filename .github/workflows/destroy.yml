@@ -195,6 +195,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      deployments: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -245,6 +246,16 @@ jobs:
       - name: Fail if workloads remain
         if: steps.remaining.outputs.has_resources != 'false'
         run: exit 1
+      - name: Mark app as not deployed in README badges
+        id: readme_status
+        # A metadata-service outage must not stop the remaining ECR cleanup.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish-release-status.py destroy
+      - name: Warn if release metadata could not be updated
+        if: steps.readme_status.outcome == 'failure'
+        run: echo '::warning::Workloads were removed, but README release status could not be updated. ECR cleanup will continue.'
       - name: Record workload teardown result
         run: |
           printf '### Workload teardown\nNo Terraform-managed workload resources remain.\n' >> "$GITHUB_STEP_SUMMARY"

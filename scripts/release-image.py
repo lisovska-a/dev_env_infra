@@ -76,6 +76,7 @@ def rollback(version):
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
             summary.write(f'\nRollback completed: `{version}` / `{digest}`\n')
+    return metadata
 
 
 def main():
@@ -90,7 +91,9 @@ def main():
     else:
         if not re.fullmatch(r'v1\.\d+', sys.argv[2]):
             raise ValueError('Rollback requires an explicit version such as v1.1')
-        rollback(sys.argv[2])
+        metadata = rollback(sys.argv[2])
+        if os.environ.get('RELEASE_METADATA_FILE'):
+            Path(os.environ['RELEASE_METADATA_FILE']).write_text(json.dumps(metadata) + '\n')
 
 
 if __name__ == '__main__':
