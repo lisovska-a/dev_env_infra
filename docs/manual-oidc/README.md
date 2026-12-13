@@ -22,15 +22,18 @@ with audience `sts.amazonaws.com`. The repository's verified subject prefix is
 
 1. Open **IAM → Roles → Create role → Custom trust policy**.
 2. Paste [plan-trust.json](plan-trust.json).
-3. On the permissions page attach AWS-managed **ReadOnlyAccess** (not an
-   administrator policy).
+3. Skip managed permission policies.
 4. Name the role **terraform-plan-dev**, using the default `/` path, and create it.
+   Add the rendered `plan-read-permissions.json` as inline policy
+   **terraform-plan-read-dev**. This matches the live role's infrastructure reads,
+   scoped ECR discovery (including `DescribeImages`), state/configuration reads,
+   and access to our three SSM documents/tagged bootstrap association.
 5. Open the role → **Permissions → Add permissions → Create inline policy → JSON**.
    Paste [plan-guardrails.json](plan-guardrails.json), and name it
    **plan-guardrails-dev**.
 
 The trust permits this repository's PR subject and its main branch subject.
-ReadOnlyAccess allows resource discovery and state reads; the additional explicit
+The read policy allows resource discovery and state reads; the additional explicit
 Deny prevents fetching SSM/Secrets Manager secret values or downloading other S3
 objects. State remains sensitive and is exposed only to trusted contributors.
 The default PR subject cannot distinguish feature branches or fork origins;

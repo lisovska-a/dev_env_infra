@@ -1,0 +1,74 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadInfrastructure",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:Describe*", "autoscaling:Describe*", "elasticloadbalancing:Describe*",
+        "rds:Describe*", "rds:ListTagsForResource", "secretsmanager:DescribeSecret", "kms:DescribeKey"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadApplicationRepository",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:DescribeRepositories", "ecr:DescribeImages", "ecr:ListTagsForResource",
+        "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy"
+      ],
+      "Resource": "arn:aws:ecr:${AWS_REGION}:${AWS_ACCOUNT_ID}:repository/${ECR_REPOSITORY_NAME}"
+    },
+    {
+      "Sid": "ReadDevInstanceRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
+        "iam:ListRoleTags", "iam:ListInstanceProfilesForRole", "iam:GetInstanceProfile", "iam:ListInstanceProfileTags"
+      ],
+      "Resource": [
+        "arn:aws:iam::${AWS_ACCOUNT_ID}:role/*-dev",
+        "arn:aws:iam::${AWS_ACCOUNT_ID}:instance-profile/*-dev"
+      ]
+    },
+    {
+      "Sid": "ReadBucketConfiguration",
+      "Effect": "Allow",
+      "Action": ["s3:Get*", "s3:ListBucket"],
+      "Resource": [
+        "arn:aws:s3:::${TF_STATE_BUCKET}",
+        "arn:aws:s3:::${ARTIFACTS_BUCKET_NAME}",
+        "arn:aws:s3:::${ACCESS_LOGS_BUCKET_NAME}"
+      ]
+    },
+    {
+      "Sid": "ReadDevTerraformState",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::${TF_STATE_BUCKET}/${TF_STATE_KEY}"
+    },
+    {
+      "Sid": "ReadApplicationDocuments",
+      "Effect": "Allow",
+      "Action": ["ssm:GetDocument", "ssm:DescribeDocument", "ssm:DescribeDocumentPermission", "ssm:ListTagsForResource"],
+      "Resource": [
+        "arn:aws:ssm:${AWS_REGION}:${AWS_ACCOUNT_ID}:document/${SSM_BOOTSTRAP_DOCUMENT}",
+        "arn:aws:ssm:${AWS_REGION}:${AWS_ACCOUNT_ID}:document/${SSM_DEPLOY_DOCUMENT}",
+        "arn:aws:ssm:${AWS_REGION}:${AWS_ACCOUNT_ID}:document/${SSM_MIGRATE_DOCUMENT}"
+      ]
+    },
+    {
+      "Sid": "ReadBootstrapAssociation",
+      "Effect": "Allow",
+      "Action": ["ssm:DescribeAssociation", "ssm:ListTagsForResource"],
+      "Resource": "arn:aws:ssm:${AWS_REGION}:${AWS_ACCOUNT_ID}:association/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/Name": "${SSM_BOOTSTRAP_DOCUMENT}",
+          "aws:ResourceTag/Environment": "dev",
+          "aws:ResourceTag/Project": "${PROJECT_NAME}"
+        }
+      }
+    }
+  ]
+}
