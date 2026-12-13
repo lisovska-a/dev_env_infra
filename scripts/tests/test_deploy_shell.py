@@ -9,7 +9,6 @@ import unittest
 FAKE_HOST = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 state_path = pathlib.Path(os.environ['HOST_STATE'])
-state = json.loads(state_path.read_text())
 command = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 exit_code = 0
@@ -20,6 +19,7 @@ elif command == 'cloud-init':
 elif command == 'curl':
     exit_code = 22 if os.environ.get('FAIL_HEALTH') else 0
 elif command == 'docker':
+    state = json.loads(state_path.read_text())
     if args[:1] == ['--config']:
         args = args[2:]
     if args[:1] == ['login']:
@@ -43,7 +43,8 @@ elif command == 'docker':
             exit_code = 125
         else:
             state['app-dev'] = {'image': 'sha256:new', 'running': True}
-state_path.write_text(json.dumps(state))
+if command == 'docker':
+    state_path.write_text(json.dumps(state))
 sys.exit(exit_code)
 '''
 
