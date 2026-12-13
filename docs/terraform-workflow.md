@@ -501,3 +501,26 @@ Do not repeat that group at job level in this workflow. Finish active applies
 and cancel queued delivery runs before teardown; they could recreate resources
 once the shared lock is released. State/lockfiles and IAM/OIDC bootstrap remain.
 See README for deletion scope, repeat-run behavior and the exact dispatch command.
+
+## SSM and RDS rollout verification — 13 December 2026
+
+The [infrastructure rollout](https://github.com/lisovska-a/dev_env_infra/actions/runs/49046268090)
+published the bootstrap, deployment and migration documents. Minimal cloud-init
+starts SSM; the State Manager association installs Docker and starts the backend.
+The post-apply check requires success for the current association version and
+the instances currently in the app ASG, so an earlier instance's success cannot
+hide a pending or failed replacement.
+
+The [app delivery and migration-only rerun](https://github.com/lisovska-a/dev_env_infra/actions/runs/49046986976)
+passed. On the rerun, both numbered SQL files reported `Already applied`, and
+the seed command reported `Starter data was already added; nothing changed.`
+The rerun reused the successful producer jobs' artifact IDs.
+
+A forced backend instance replacement then completed successfully. The new
+instance registered with SSM, completed bootstrap document version 2, and served
+`/ready` with `database: connected`. A note created before replacement survived
+in RDS and was removed after verification; the ten starter tasks and three
+starter notes remained. RDS was private, encrypted, Multi-AZ with its standby in
+the second AZ, and configured with seven-day automated backup retention.
+These checks cover bootstrap, database access and data persistence; HTTPS,
+repository publication and GitHub protection rules remain separate work.
