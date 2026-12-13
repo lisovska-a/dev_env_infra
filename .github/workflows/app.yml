@@ -12,6 +12,7 @@ on:
       - "scripts/migrate-db*.py"
       - "scripts/ssm_command.py"
       - "scripts/release-image.py"
+      - "scripts/app_url.py"
       - "scripts/tests/**"
       - ".github/workflows/app.yml"
       - ".github/actions/dev-config/**"
@@ -278,9 +279,7 @@ jobs:
       - name: Publish application URL
         id: urls
         run: |
-          dns_name=$(aws elbv2 describe-load-balancers --names "$ALB_NAME" \
-            --query 'LoadBalancers[0].DNSName' --output text)
-          app_url="http://$dns_name"
+          app_url=$(python3 scripts/app_url.py)
           printf 'app_url=%s\n' "$app_url" >> "$GITHUB_OUTPUT"
           printf '### Dev application\n%s\n' "$app_url" >> "$GITHUB_STEP_SUMMARY"
       - name: Check application health

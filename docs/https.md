@@ -61,6 +61,15 @@ The distribution uses pay-as-you-go billing and `PriceClass_100`; it does not
 purchase a domain, reserved capacity, WAF or a paid flat-rate plan. AWS usage
 charges and account-specific free allowances still apply.
 
+## Live verification — 13 December 2026
+
+The [infrastructure rollout](https://github.com/lisovska-a/dev_env_infra/actions/runs/49089566056)
+completed successfully. Live checks verified a trusted certificate with TLS 1.3,
+HTTP-to-HTTPS 301 redirection, the page and its static assets, RDS readiness, and
+note create/edit/read/delete through the HTTPS endpoint without stale API data.
+Cross-origin writes returned 403. The temporary test note was removed, and the
+ALB's only ingress rule referenced the CloudFront managed prefix list.
+
 References: [CloudFront-provided HTTPS certificate](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-https-viewers-to-cloudfront.html),
 [restricting ALB access](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/restrict-access-to-load-balancer.html),
 [CloudFront pricing](https://aws.amazon.com/cloudfront/pricing/).

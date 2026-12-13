@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 from ssm_command import aws
+from app_url import app_url
 
 def image_for(tag):
     images = aws('ecr', 'batch-get-image', '--repository-name', os.environ['ECR_REPOSITORY_NAME'],
@@ -34,8 +35,7 @@ def tag_image(image, tag):
 
 
 def health(path='/health'):
-    lb = aws('elbv2', 'describe-load-balancers', '--names', os.environ['ALB_NAME'])['LoadBalancers'][0]
-    url = f"http://{lb['DNSName']}{path}"
+    url = app_url() + path
     subprocess.run(['curl', '--fail', '--show-error', '--retry', '12', '--retry-all-errors',
                     '--retry-delay', '5', '--max-time', '10', url], check=True)
 
