@@ -300,9 +300,21 @@ in memory using its instance profile; it is never included in that env file.
 An up-to-date SSM Agent supporting `ENV_VAR` interpolation is required (at least
 3.3.2746.0); the earlier verified agent 3.3.4793.0 supports it.
 
-Cloud-init still installs/starts SSM, Docker, AWS CLI and Python 3 and starts the
-initial app. That lets new ASG instances become managed and serve the app without waiting
-for a delivery job. The SSM document cannot install its own missing agent.
+Cloud-init now only installs/starts SSM on Ubuntu. Terraform creates the
+`SSM_BOOTSTRAP_DOCUMENT` command document and a State Manager association targeting
+the backend's Name/Environment/Project tags **before** creating the app ASG.
+The association applies to each new managed backend instance and installs Docker,
+AWS CLI, Python/PostgreSQL client dependencies, the RDS CA bundle and non-secret
+runtime configuration, then starts ECR `latest` by its resolved digest. Existing
+containers keep their selected release on association re-runs. The script shares
+the deployment lock with normal app delivery. `scripts/bootstrap-app.sh` is the
+versioned source, embedded in the Terraform-published document.
+
+The association deliberately does not wait for success during its creation:
+the app instances do not exist yet, and ASG creation subsequently waits for
+healthy ALB targets. Waiting for instances in the association while making ASG
+depend on it would create a deployment deadlock. Normal app delivery and migrations
+remain separate documents/jobs. The SSM document cannot install its own missing agent.
 Instances need their SSM instance profile and HTTPS connectivity to SSM via NAT
 or interface endpoints. The existing app role supplies ECR pull and DB-secret
 read access; callers do not pass AWS credentials or passwords.
@@ -313,8 +325,8 @@ Use an IAM administrator identity for the following one-time policy setup. The
 existing CI role cannot update its own permissions. Create a **customer-managed**
 document-management policy: the human deployment role is already close to IAM's
 combined inline-policy size limit, so do not append this JSON as another inline
-policy. This policy manages exactly our two documents; it does not allow sharing
-documents publicly or sending commands.
+policy. This policy manages our three documents and tagged bootstrap association;
+it does not allow sharing documents publicly or generic shell commands.
 
 ```bash
 aws iam create-policy \
@@ -332,7 +344,7 @@ aws iam attach-role-policy \
 ```
 
 If the managed policy already exists, inspect it and update its default policy
-version as needed instead of recreating it. The updated `app-deploy-dev` inline
+version as needed instead of recreating it. The updated application-command inline
 policy allows `SendCommand` and `DescribeDocument` only for the two custom document
 ARNs, and command targets must carry the app's Name/Environment/Project tags.
 Remove any older attached policy that still grants generic `AWS-RunShellScript`
@@ -356,7 +368,7 @@ gh workflow run terraform.yml --ref main
 # After the Terraform apply succeeds, use the IAM administrator identity:
 aws iam put-role-policy \
   --role-name terraform-ci-apply-dev \
-  --policy-name app-deploy-dev \
+  --policy-name app-deploy-permissions \
   --policy-document file://.build/policies/docs/manual-oidc/app-deploy-permissions.json
 
 gh workflow enable app.yml

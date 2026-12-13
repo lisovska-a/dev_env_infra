@@ -145,6 +145,10 @@ variable "ssm_deploy_document" {
   type = string
 }
 
+variable "ssm_bootstrap_document" {
+  type = string
+}
+
 variable "ssm_migrate_document" {
   type = string
 }

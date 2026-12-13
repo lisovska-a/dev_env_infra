@@ -8,6 +8,62 @@ locals {
   }
 }
 
+resource "aws_ssm_document" "bootstrap_application" {
+  name            = var.ssm_bootstrap_document
+  document_type   = "Command"
+  document_format = "JSON"
+  target_type     = "/AWS::EC2::Instance"
+
+  content = jsonencode({
+    schemaVersion = "2.2"
+    description   = "Install backend dependencies and start the initial app; preserve existing releases on re-runs."
+    mainSteps = [{
+      action       = "aws:runShellScript"
+      name         = "bootstrapApplication"
+      precondition = { StringEquals = ["platformType", "Linux"] }
+      inputs = {
+        timeoutSeconds = "1200"
+        runCommand = [join("\n", [
+          "#!/bin/bash",
+          "set -euo pipefail",
+          "export AWS_DEFAULT_REGION=\"${var.aws_region}\"",
+          "export APP_REPOSITORY_URL=\"${local.repository_url}\"",
+          "APP_RUNTIME_CONFIG=$(cat <<'APP_RUNTIME_ENV'\n${local.app_runtime_environment}\nAPP_RUNTIME_ENV\n)",
+          "export APP_RUNTIME_CONFIG",
+          file("${path.module}/../../../scripts/bootstrap-app.sh")
+        ])]
+      }
+    }]
+  })
+
+  tags = { Name = var.ssm_bootstrap_document }
+}
+
+resource "aws_ssm_association" "bootstrap_application" {
+  name             = aws_ssm_document.bootstrap_application.name
+  document_version = aws_ssm_document.bootstrap_application.default_version
+  association_name = var.ssm_bootstrap_document
+  max_concurrency  = "1"
+  max_errors       = "0"
+
+  targets {
+    key    = "tag:Name"
+    values = [var.app_asg_name]
+  }
+  targets {
+    key    = "tag:Environment"
+    values = ["dev"]
+  }
+  targets {
+    key    = "tag:Project"
+    values = [var.project_name]
+  }
+
+  # Do not wait here: the tagged instances are launched AFTER this resource.
+  # ASG target health, followed by the workflow's health check, verifies startup.
+  tags = { Name = var.ssm_bootstrap_document }
+}
+
 resource "aws_ssm_document" "deploy_application" {
   name            = var.ssm_deploy_document
   document_type   = "Command"

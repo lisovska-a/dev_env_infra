@@ -5,11 +5,9 @@ export DEBIAN_FRONTEND=noninteractive
 # Guard against applying migrations for a container that has already been replaced.
 [[ "$(docker inspect app-dev | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["Config"]["Image"])')" == "$SSM_ImageUri" ]]
 
-apt-get update -qq
-apt-get install -y -qq python3-psycopg2 ca-certificates curl
-curl --fail --silent --show-error --retry 5 \
-  https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem \
-  --output /etc/ssl/certs/rds-global-bundle.pem
+# Host dependencies and the TLS trust bundle come from app bootstrap.
+test -r /etc/ssl/certs/rds-global-bundle.pem
+/usr/bin/python3 -c 'import psycopg2'
 
 # Neither argument contains a password. The instance retrieves it at runtime.
 /usr/bin/python3 - "$SSM_Migrations" '${database_config}' <<'MIGRATION_PYTHON'

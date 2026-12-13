@@ -51,13 +51,13 @@ module "ec2" {
   database_secret_arn   = module.db.master_secret_arn
   ami_id                = var.ami_id
   user_data = templatefile("${path.module}/../../templates/app-user-data.sh.tftpl", {
-    aws_region          = var.aws_region
-    repository_url      = local.repository_url
-    runtime_environment = local.app_runtime_environment
+    aws_region = var.aws_region
   })
 
   # Bootstrap needs working NAT routes, and targets need an ALB listener/SG rules.
-  depends_on = [module.network, module.alb]
+  # Publish the association BEFORE launching: ASG waits for app health, which
+  # requires the association to install Docker and start the initial container.
+  depends_on = [module.network, module.alb, aws_ssm_association.bootstrap_application]
 }
 
 module "storage" {

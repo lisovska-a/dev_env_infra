@@ -35,6 +35,7 @@ locations. That file contains no RDS password or runner PAT.
 | `WORKER_ASG_NAME` | `github-runner-dev` — runner ASG/role/profile |
 | `SSM_RUNNER_TOKEN_PARAMETER` | `/dev/github/runner-token` — parameter **name** |
 | `SSM_DEPLOY_DOCUMENT` | `app-deploy-dev` |
+| `SSM_BOOTSTRAP_DOCUMENT` | `app-bootstrap-dev` — State Manager first-boot document |
 | `SSM_MIGRATE_DOCUMENT` | `app-migrate-dev` |
 | `ARTIFACTS_BUCKET_NAME` | `artifacts-dev-123456789012` |
 | `ACCESS_LOGS_BUCKET_NAME` | `access-logs-dev-123456789012` |

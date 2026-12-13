@@ -16,6 +16,7 @@ TF_FIELDS = {
     'DB_IDENTIFIER': 'db_identifier', 'DB_NAME': 'db_name', 'DB_USERNAME': 'db_username',
     'WORKER_ASG_NAME': 'runner_asg_name', 'SSM_RUNNER_TOKEN_PARAMETER': 'github_token_parameter_name',
     'SSM_DEPLOY_DOCUMENT': 'ssm_deploy_document', 'SSM_MIGRATE_DOCUMENT': 'ssm_migrate_document',
+    'SSM_BOOTSTRAP_DOCUMENT': 'ssm_bootstrap_document',
     'ARTIFACTS_BUCKET_NAME': 'artifacts_bucket_name', 'ACCESS_LOGS_BUCKET_NAME': 'access_logs_bucket_name',
 }
 REQUIRED = (*TF_FIELDS, 'TF_STATE_BUCKET', 'TF_STATE_KEY', 'TF_ECR_STATE_KEY',

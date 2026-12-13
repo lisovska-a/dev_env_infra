@@ -1,12 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-# Launch-template user data: Ubuntu 24.04 LTS x86_64 with cloud-init and systemd.
-# Render using templatefile() with aws_region and repository_url.
-# Run as root; AWS credentials come from the instance profile, not this template.
+# Ubuntu 24.04 x86_64: only bring the instance online in Systems Manager.
+# The tag-targeted State Manager association installs and starts the application.
 export DEBIAN_FRONTEND=noninteractive
-export AWS_DEFAULT_REGION="${aws_region}"
-APP_IMAGE="${repository_url}:latest"
 
 apt-get update
 apt-get install -y ca-certificates curl
@@ -17,50 +14,10 @@ if command -v snap >/dev/null && snap list amazon-ssm-agent >/dev/null 2>&1; the
 elif systemctl cat amazon-ssm-agent.service >/dev/null 2>&1; then
   systemctl enable --now amazon-ssm-agent
 else
-  apt-get install -y snapd
-  systemctl enable --now snapd.socket
-  snap wait system seed.loaded
-  snap install amazon-ssm-agent --classic
-  snap start --enable amazon-ssm-agent
-fi
-
-apt-get install -y docker.io unzip python3
-systemctl enable --now docker
-
-# Install CLI v2 independently of distro package availability.
-if ! command -v aws >/dev/null; then
-  AWS_CLI_DIR="$(mktemp -d)"
   curl --fail --show-error --location --retry 5 \
-    https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip \
-    --output "$AWS_CLI_DIR/awscliv2.zip"
-  unzip -q "$AWS_CLI_DIR/awscliv2.zip" -d "$AWS_CLI_DIR"
-  "$AWS_CLI_DIR/aws/install" --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
-  rm -rf "$AWS_CLI_DIR"
+    "https://s3.${aws_region}.amazonaws.com/amazon-ssm-${aws_region}/latest/debian_amd64/amazon-ssm-agent.deb" \
+    --output /tmp/amazon-ssm-agent.deb
+  dpkg -i /tmp/amazon-ssm-agent.deb
+  rm /tmp/amazon-ssm-agent.deb
+  systemctl enable --now amazon-ssm-agent
 fi
-
-REGISTRY="$(printf '%s' "$APP_IMAGE" | cut -d/ -f1)"
-aws ecr get-login-password --region "$AWS_DEFAULT_REGION" \
-  | docker login --username AWS --password-stdin "$REGISTRY"
-docker pull "$APP_IMAGE"
-docker logout "$REGISTRY"
-
-if docker container inspect app-dev >/dev/null 2>&1; then
-  docker rm --force app-dev
-fi
-# These values contain no password or AWS keys.
-install -d -m 0750 /etc/app-dev
-cat > /etc/app-dev/runtime.env <<'APP_RUNTIME_ENV'
-${runtime_environment}
-APP_RUNTIME_ENV
-chmod 0600 /etc/app-dev/runtime.env
-
-docker run --detach --name app-dev --restart unless-stopped \
-  --env-file /etc/app-dev/runtime.env \
-  --publish 8000:8000 \
-  --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-  --cap-drop ALL --security-opt no-new-privileges=true \
-  --log-opt max-size=10m --log-opt max-file=3 \
-  "$APP_IMAGE"
-
-curl --fail --show-error --retry 10 --retry-connrefused --retry-delay 2 \
-  http://127.0.0.1:8000/health

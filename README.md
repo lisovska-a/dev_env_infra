@@ -268,7 +268,7 @@ The default AMI lookup selects the latest official Ubuntu 24.04 LTS amd64 image 
 by `099720109477`. Set `ami_id` in `TF_SETTINGS_JSON` to the selected output ID if
 you want to keep subsequent AMI releases from changing your launch template.
 `ECR_REPOSITORY_NAME` is configured in the dev environment. Terraform passes the
-repository URL to user data, which pulls `:latest` on first boot. New launch-template
+repository URL to the SSM bootstrap document, which resolves `:latest` on first boot. New launch-template
 versions trigger an instance refresh. With capacity one and refresh minimum health zero,
 updates can interrupt service. Terraform waits up to 20 minutes for one healthy
 ALB target during creation; the initial boot has a 15-minute health grace period.
@@ -320,8 +320,7 @@ agent installations. The launch template receives the rendered script:
 
 ```hcl
 user_data = templatefile("${path.module}/../../templates/app-user-data.sh.tftpl", {
-  aws_region     = var.aws_region
-  repository_url = local.repository_url
+  aws_region = var.aws_region
 })
 ```
 
@@ -329,20 +328,34 @@ The EC2 module base64-encodes this script for the launch template. It runs as ro
 on the instance's first boot:
 
 1. Install curl and CA certificates using APT.
-2. Enable/start the existing SSM Agent, or install it through Snap if absent.
-3. Install/enable Docker and install AWS CLI v2 from AWS's x86-64 ZIP if missing.
-4. Obtain an ECR login through the EC2 instance role, pull the image tagged `latest`,
-   and remove the Docker registry login afterward.
-5. Run `app-dev` on port 8000 with a non-root container user and restart policy.
-   Docker starts on host reboot and restarts the existing container. A replacement
-   instance must run the same user data again and obtain a fresh ECR login.
+2. Enable/start the existing SSM Agent, or install its regional Debian package
+   if neither the Snap nor systemd package is present.
+
+Terraform publishes three command documents in `infra/envs/dev/ssm.tf`:
+
+- **Bootstrap:** `SSM_BOOTSTRAP_DOCUMENT`, applied automatically through a State
+  Manager association matching the backend Name/Environment/Project tags. It
+  installs Docker, AWS CLI, migration dependencies and CA certificates, writes
+  non-secret RDS connection metadata, and starts the initial container by digest.
+  Re-runs preserve an existing release. The association is created before the
+  ASG; ALB target health verifies the instance finished app setup.
+- **Deploy:** `SSM_DEPLOY_DOCUMENT`, called by app delivery/rollback with an
+  immutable image URI. It replaces the container and restores the previous one
+  on a startup/health failure.
+- **Migrate:** `SSM_MIGRATE_DOCUMENT`, called by the main-only migration job after
+  deployment. The backend reads its RDS-managed secret, applies numbered SQL
+  migrations with a checksum ledger, and seeds the demo workspace once.
+
+Docker restarts the existing container after a reboot. On ASG replacement,
+cloud-init starts SSM and the association configures the new backend. Runner
+cloud-init still installs/registers GitHub separately; it must work during the
+earlier pre-setup step, before application documents/RDS exist.
 
 The instance has an EC2-trusted role and instance profile with
 `AmazonSSMManagedInstanceCore`, ECR authorization-token permission, and pull
 permissions scoped to the repository ARN. IMDSv2 is required. APT package
-downloads, the AWS CLI installer, and any Snap installation need NAT.
-SSM API connectivity currently uses NAT because interface endpoints
-are disabled. SSM requires no inbound SG rule; app traffic is allowed only from
+downloads and the AWS CLI installer need NAT. SSM uses interface endpoints when
+enabled, otherwise NAT. SSM requires no inbound SG rule; app traffic is allowed only from
 the ALB SG. No database or GitLab runner resources are included yet.
 
 After launch, inspect `/var/log/cloud-init-output.log`,

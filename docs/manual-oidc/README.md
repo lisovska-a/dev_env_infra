@@ -88,7 +88,11 @@ it permits only our `app-deploy-dev` and `app-migrate-dev` documents and app-tag
 instances. The documents themselves are managed by the workload Terraform root.
 Attach `ssm-document-management.json` as a separate **customer-managed policy**
 to the CI and human Terraform deployment roles for document create/read/update/
-delete/tag operations. Do not add it as another inline policy: the human role's
+delete/tag operations and the tag-scoped bootstrap State Manager association.
+It manages `SSM_BOOTSTRAP_DOCUMENT`, `SSM_DEPLOY_DOCUMENT`, and
+`SSM_MIGRATE_DOCUMENT`; it grants association creation only with the project/dev/name
+tags and lifecycle access to associations bearing those tags. It does not grant
+generic `SendCommand`. Do not add it as another inline policy: the human role's
 existing inline policies are close to the combined size limit. Neither JSON
 contains secret values. See the
 [first rollout instructions](../terraform-workflow.md#first-rollout-of-the-documents)

@@ -37,6 +37,11 @@ output "app_instance_role_arn" {
 output "ssm_documents" {
   description = "Terraform-published command documents and their approved default versions."
   value = {
+    bootstrap = {
+      name           = aws_ssm_document.bootstrap_application.name
+      version        = aws_ssm_document.bootstrap_application.default_version
+      association_id = aws_ssm_association.bootstrap_application.association_id
+    }
     deploy = {
       name    = aws_ssm_document.deploy_application.name
       version = aws_ssm_document.deploy_application.default_version

@@ -11,6 +11,7 @@ on:
       - "infra/templates/**"
       # These scripts are embedded in the Terraform-managed SSM documents.
       - "scripts/deploy-app.sh"
+      - "scripts/bootstrap-app.sh"
       - "scripts/migrate-db-remote.py"
       - ".github/workflows/terraform.yml"
       - ".github/actions/dev-config/**"

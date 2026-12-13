@@ -30,6 +30,7 @@ class DevConfigurationTest(unittest.TestCase):
         self.assertEqual(values['TF_VAR_repository_name'], values['ECR_REPOSITORY_NAME'])
         self.assertEqual(values['TF_VAR_github_repository'], 'example/project')
         self.assertEqual(values['TF_VAR_enable_github_runner'], 'true')
+        self.assertEqual(values['TF_VAR_ssm_bootstrap_document'], values['SSM_BOOTSTRAP_DOCUMENT'])
         self.assertNotIn('TF_VAR_ami_id', values)  # Preserve the Terraform null default.
         self.assertFalse(any(key.startswith(('GITHUB_', 'RUNNER_')) for key in values))
 
