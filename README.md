@@ -252,6 +252,9 @@ endpoints incur charges while provisioned; destroy disposable environments when 
 - The persistent runner has Docker and AWS instance-role permissions. Hosted PR
   builds and outside-run approval reduce exposure; reviewing outside workflow
   changes is still necessary.
+- The backend explicitly denies all Parameter Store value reads, including
+  history and recursive paths, while retaining SSM management and access to its
+  exact RDS Secrets Manager secret. Runner-token reads belong to the runner role.
 - The app is a shared unauthenticated demo and currently uses the RDS master
   credential. Authentication and a separate minimally privileged app DB user are
   further hardening tasks. CloudFront-origin traffic is HTTP, not end-to-end TLS.

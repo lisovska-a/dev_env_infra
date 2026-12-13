@@ -51,10 +51,21 @@ resource "aws_iam_role_policy" "database_secret" {
   role = aws_iam_role.application.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = "secretsmanager:GetSecretValue"
-      Resource = var.database_secret_arn
-    }]
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = "secretsmanager:GetSecretValue"
+        Resource = var.database_secret_arn
+      },
+      {
+        # ManagedInstanceCore grants parameter reads on *. The backend uses
+        # Secrets Manager only; deny every Parameter Store retrieval API,
+        # including history and recursive parent-path reads of the runner PAT.
+        Sid      = "DenyParameterStoreReads"
+        Effect   = "Deny"
+        Action   = "ssm:GetParameter*"
+        Resource = "*"
+      }
+    ]
   })
 }
