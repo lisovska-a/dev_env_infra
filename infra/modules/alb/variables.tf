@@ -19,3 +19,9 @@ variable "name" {
 variable "target_group_name" {
   type = string
 }
+
+variable "origin_header" {
+  description = "Only our CloudFront distribution can forward application requests."
+  type        = string
+  sensitive   = true
+}

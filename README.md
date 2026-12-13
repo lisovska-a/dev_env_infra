@@ -251,10 +251,18 @@ If publishing fails, consult that run's log; an older `image-uri.txt` may remain
 
 ## Backend ASG, ALB, and SSM
 
-`infra/modules/alb` creates a public HTTP ALB in both web subnets, a target group
-on port 8000 with `/health` checks, and an HTTP listener on port 80. The ALB SG
-accepts public HTTP and can connect only to the app SG on port 8000. App ingress
-allows only that ALB SG; port 22 stays closed. HTTPS is a later domain/ACM step.
+`infra/modules/cloudfront` provides the public HTTPS URL using AWS's
+`*.cloudfront.net` certificate, without buying a domain. HTTP redirects to HTTPS;
+API caching is disabled. The ALB in both web subnets accepts port 80 only from
+CloudFront and forwards requests only with the generated origin verification
+header. Its target group uses port 8000 and `/health` checks. App ingress allows
+only the ALB SG; port 22 stays closed. TLS terminates at CloudFront; the origin
+hop remains HTTP. See [HTTPS setup, permissions and rollout](docs/https.md).
+
+After the infrastructure workflow succeeds, open its published application URL or
+run `terraform -chdir=infra/envs/dev output -raw app_url`. App deployment,
+migration readiness and rollback discover the same HTTPS URL through the AWS API;
+they do not use the restricted ALB hostname as a public entry point.
 
 `infra/modules/ec2` creates the EC2-trusted `app-instance-dev` role and instance
 profile, an `app-dev` launch template, and an ASG with min/desired/max all set to

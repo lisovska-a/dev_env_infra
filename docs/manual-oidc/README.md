@@ -101,6 +101,13 @@ contains secret values. See the
 [first rollout instructions](../terraform-workflow.md#first-rollout-of-the-documents)
 before updating callers; the live IAM policies are not changed by editing JSON.
 
+## HTTPS permissions
+
+For the HTTPS entry point, add `cloudfront-read-permissions.json` to the plan role
+and attach customer-managed `cloudfront-management-dev` to both deployment roles.
+See [HTTPS rollout](../https.md#iam-and-rollout). These are separate from the
+near-limit infrastructure inline policies; they do not modify OIDC trusts.
+
 ## Removed bootstrap and cleanup
 
 The Terraform root for CI roles, its extra backend configuration, temporary IAM

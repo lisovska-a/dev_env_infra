@@ -1,3 +1,7 @@
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
 resource "aws_security_group" "alb" {
   name        = var.name
   description = "Public HTTP entry point"
@@ -7,11 +11,11 @@ resource "aws_security_group" "alb" {
 
 resource "aws_vpc_security_group_ingress_rule" "http" {
   security_group_id = aws_security_group.alb.id
-  description       = "Public HTTP"
+  description       = "HTTP from CloudFront origin-facing servers"
   ip_protocol       = "tcp"
   from_port         = 80
   to_port           = 80
-  cidr_ipv4         = "0.0.0.0/0"
+  prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront.id
 }
 
 resource "aws_vpc_security_group_egress_rule" "application" {
@@ -68,9 +72,32 @@ resource "aws_lb_listener" "http" {
   protocol          = "HTTP"
 
   default_action {
+    type = "fixed-response"
+    fixed_response {
+      content_type = "text/plain"
+      message_body = "Access through the HTTPS application URL."
+      status_code  = "403"
+    }
+  }
+
+  tags = { Name = "http-listener-dev" }
+}
+
+resource "aws_lb_listener_rule" "cloudfront" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 1
+
+  action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.application.arn
   }
 
-  tags = { Name = "http-listener-dev" }
+  condition {
+    http_header {
+      http_header_name = "X-Origin-Verify"
+      values           = [var.origin_header]
+    }
+  }
+
+  tags = { Name = "cloudfront-origin-dev" }
 }

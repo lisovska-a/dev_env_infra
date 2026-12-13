@@ -29,6 +29,7 @@ module "alb" {
 
   name              = var.alb_name
   target_group_name = var.app_target_group_name
+  origin_header     = random_password.origin_header.result
 
   vpc_id                = module.network.vpc_id
   public_subnet_ids     = [module.network.subnets["web-a"].id, module.network.subnets["web-b"].id]
@@ -54,10 +55,10 @@ module "ec2" {
     aws_region = var.aws_region
   })
 
-  # Bootstrap needs working NAT routes, and targets need an ALB listener/SG rules.
+  # Bootstrap needs working NAT routes. The ALB target output waits for its rules.
   # Publish the association BEFORE launching: ASG waits for app health, which
   # requires the association to install Docker and start the initial container.
-  depends_on = [module.network, module.alb, aws_ssm_association.bootstrap_application]
+  depends_on = [module.network, aws_ssm_association.bootstrap_application]
 }
 
 module "storage" {

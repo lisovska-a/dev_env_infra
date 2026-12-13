@@ -145,6 +145,7 @@ jobs:
     # Configure required reviewers AND main-only deployment branches in GitHub.
     environment:
       name: dev
+      url: ${{ steps.urls.outputs.app_url }}
     permissions:
       contents: read
       id-token: write
@@ -187,6 +188,13 @@ jobs:
         run: |
           association_id=$(terraform output -json ssm_documents | python3 -c 'import json, sys; print(json.load(sys.stdin)["bootstrap"]["association_id"])')
           python3 ../../../scripts/check-app-bootstrap.py "$association_id" "$APP_ASG_NAME"
+      - name: Publish and check HTTPS entry point
+        id: urls
+        run: |
+          app_url=$(terraform output -raw app_url)
+          printf 'app_url=%s\n' "$app_url" >> "$GITHUB_OUTPUT"
+          printf '### Dev HTTPS application\n%s\n' "$app_url" >> "$GITHUB_STEP_SUMMARY"
+          curl --fail --show-error --retry 12 --retry-all-errors --retry-delay 5 --max-time 15 "$app_url/health"
       - name: Remove local plans and cached backend
         if: always()
         run: |

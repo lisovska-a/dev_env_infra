@@ -1,0 +1,27 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:ListDistributions",
+        "cloudfront:ListCachePolicies", "cloudfront:GetCachePolicy",
+        "cloudfront:ListOriginRequestPolicies", "cloudfront:GetOriginRequestPolicy",
+        "cloudfront:ListResponseHeadersPolicies", "cloudfront:GetResponseHeadersPolicy",
+        "ec2:GetManagedPrefixListEntries"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["cloudfront:GetDistribution", "cloudfront:GetDistributionConfig", "cloudfront:ListTagsForResource"],
+      "Resource": "arn:aws:cloudfront::${AWS_ACCOUNT_ID}:distribution/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/Environment": "dev",
+          "aws:ResourceTag/Project": "${PROJECT_NAME}"
+        }
+      }
+    }
+  ]
+}

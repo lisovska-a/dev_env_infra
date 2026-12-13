@@ -159,7 +159,9 @@ lock afterward. A stale plan fails rather than silently applying against newer
 state. On failure, inspect the run; never force-unlock without checking whether
 another Terraform operation is running.
 
-The URL step prints the ALB URL into the job summary and the environment link.
+The URL step prints the CloudFront HTTPS URL into the job summary and the
+environment link. Release/readiness checks use that entry point too; the ALB
+origin is restricted. See [HTTPS setup and rollout](https.md).
 The final curl checks `/health`, retrying while the app becomes healthy. This
 does not prove the DB is integrated or that the GitHub runner registered correctly.
 The `always()` cleanup removes the local plan and backend cache even after failure;

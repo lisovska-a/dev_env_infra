@@ -15,11 +15,15 @@ output "alb_dns_name" {
 }
 
 output "app_url" {
-  value = "http://${module.alb.dns_name}"
+  value = "https://${module.cloudfront.domain_name}"
 }
 
 output "health_url" {
-  value = "http://${module.alb.dns_name}/health"
+  value = "https://${module.cloudfront.domain_name}/health"
+}
+
+output "cloudfront_distribution_id" {
+  value = module.cloudfront.distribution_id
 }
 
 output "asg_name" {
