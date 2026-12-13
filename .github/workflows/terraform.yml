@@ -46,7 +46,7 @@ jobs:
     if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'feature/')) || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     environment:
-      name: dev
+      name: dev-config
     permissions:
       contents: read
     outputs:
@@ -200,3 +200,22 @@ jobs:
         run: |
           rm -f deploy.tfplan
           rm -rf .terraform
+
+  checks:
+    name: Terraform checks
+    if: always()
+    needs: [validate, plan]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Require validation and the trusted contributor plan
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          PLAN_REQUIRED: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'feature/')) || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') }}
+        run: |
+          test "$VALIDATE_RESULT" = success
+          if [[ "$PLAN_REQUIRED" == true ]]; then test "$PLAN_RESULT" = success; fi

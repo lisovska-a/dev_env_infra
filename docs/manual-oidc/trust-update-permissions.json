@@ -9,7 +9,8 @@
       ],
       "Resource": [
         "${TF_PLAN_ROLE_ARN}",
-        "${TF_APPLY_ROLE_ARN}"
+        "${TF_APPLY_ROLE_ARN}",
+        "${ECR_BOOTSTRAP_ROLE_ARN}"
       ]
     }
   ]

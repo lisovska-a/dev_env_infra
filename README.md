@@ -524,11 +524,10 @@ and applies `main` on the private runner after approval through the protected
 Before enabling it, follow the manual IAM and environment setup in the
 [complete workflow walkthrough](docs/terraform-workflow.md). That guide explains
 each job, command, permission, artifact, and the remaining application-CI work.
-The workflow tests the app, audits Python dependencies, builds an image on the
-private worker, and scans that exact image before Terraform can plan/apply. After the approved main Terraform apply, it promotes that exact scanned archive
-to ECR without rebuilding: commit SHA, auto-incremented `v1.N`, and mutable `latest`.
-Bootstrap still requires publishing `latest` manually before the first application
-deployment. Local commands above remain for bootstrap and recovery.
+The app workflow is separate: tests/audit → build once → scan → approved ECR
+promotion → SSM deployment → migrations/readiness. PR and feature builds use
+hosted runners; main builds use the private worker. Pre-setup creates ECR and
+publishes the scanned initial image before provisioning the full environment.
 
 The OIDC provider and both CI IAM roles are created manually in AWS IAM, outside
 Terraform. Follow [manual IAM setup](docs/manual-oidc/README.md); the exact trust
@@ -550,7 +549,7 @@ the same artifact reuses its version. A commit tag pointing at a different build
 fails rather than being overwritten. Published digest/version metadata is retained
 as a 30-day workflow artifact. The following SSM step replaces the running
 container with this digest and checks its image ID and local health, followed by
-the public ALB health check. Failed container startup restores the old container. Swapping to Alpine changes the container userspace only; EC2
+the public HTTPS health check. Failed container startup restores the old container. Swapping to Alpine changes the container userspace only; EC2
 hosts remain Ubuntu. Future native Python dependencies must support musl or be
 built in the dependency stage.
 
@@ -569,8 +568,8 @@ The one-time IAM setup also requires the scoped **customer-managed**
 `ssm-document-management-dev` policy on the CI and human Terraform roles. Publish
 the Terraform documents before enabling the updated app callers. See
 [SSM document ownership and first rollout](docs/terraform-workflow.md#deploy-the-promoted-image-through-ssm)
-for the exact policy commands and rollout order. These changes have been checked
-locally; the documents and updated IAM policies have not yet been applied to AWS.
+for policy setup and rollout order. The managed documents, runtime RDS access,
+repeat migrations and replacement-instance bootstrap have been verified live.
 
 ### Separate app and infrastructure pipelines
 
@@ -681,26 +680,27 @@ Show the mentor:
    deployment metadata, app URL and an SSM session without SSH.
 4. The separate Terraform and app workflows: immutable artifact promotion,
    private-worker builds/deployments, OIDC roles and serialized mutation jobs.
-5. New migration code and local PostgreSQL proof: creation, second-run skip,
-   checksum rejection and transactional rollback. Explain that AWS migration
-   execution still requires applying the backend secret-read IAM change.
+5. Migration code and live repeatability proof: creation, second-run skip,
+   checksum rejection and transactional rollback. See the workflow guide for
+   verified RDS and instance-replacement evidence.
 6. The manual rollback workflow and tests. Live rollback proof still requires
    two successful releases with `deployed-v1.N` markers and a rollback run.
 
-Disclose the remaining gaps: protection rules were deliberately deferred; the
-`dev` environment currently has no enforced reviewer gate; explicit-main OIDC
-hardening is prepared but not applied; feature pushes without a PR are not yet
-covered; GitHub Actions replaces the requested GitLab platform (mentor acceptance
-needed); HTTPS, provider caching, unchanged-plan proof and a final complete
-teardown/cleanup demonstration remain. The repository is private, so arrange
-mentor access. Do not claim full L2 completion until outstanding requirements
-are demonstrated or explicitly accepted as deviations.
+Current guardrails require PRs and passing aggregate checks on main. The sole
+owner can merge their own PR after checks pass; GitHub does not allow self-approval
+of a PR and no second reviewer is required by owner choice. Deployment jobs use
+main-only `dev` with required owner approval and no administrator approval bypass.
+Write OIDC trust includes both main ref and dev context. PR code runs on hosted
+workers, and all outside contributors require workflow approval. Saved destroy
+plans are encrypted before public artifact upload. See
+[configuration and security boundaries](docs/github-dev-configuration.md).
 
-The next safe live sequence is: apply the backend IAM change through the Terraform
-workflow; run app delivery and verify its migration job; run it again to prove
-idempotency; create a second successful release; dispatch rollback to the first;
-verify the container digest, ECR `latest`, and public health. Finally perform an
-unchanged plan and the documented teardown from a machine other than the worker.
+HTTPS, RDS readiness, repeat migrations and replacement-instance data persistence
+have been verified. Remaining demonstration work includes live known-good rollback
+and a complete final recreation/teardown cycle with the latest configuration.
+The app is an unauthenticated shared demo: only mock tasks and notes belong there.
+The runtime still uses the RDS master secret; separating a minimal app DB user
+from the migration identity is a further hardening task.
 
 ### ECR now has a separate lifecycle
 
@@ -726,8 +726,8 @@ gh workflow run destroy.yml --ref main -f apply_destroy=true
 
 In GitHub Actions, open **Destroy dev infrastructure → Run workflow** and use
 the **Apply destroy plans** checkbox. It defaults to unchecked. Checking it
-authorizes both applies at the start of that run; there is no later approval
-prompt. To review first, run once unchecked and start a new checked run afterward.
+allows both apply jobs after their plans succeed; protected `dev` still requires
+manual approval. To preview without applying, leave the checkbox unchecked.
 
 It runs on GitHub-hosted Ubuntu, so it can delete the private EC2 runner without
 interrupting itself. Four jobs run in order: workload plan, ECR plan, workload

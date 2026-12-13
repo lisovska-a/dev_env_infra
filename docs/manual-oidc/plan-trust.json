@@ -13,8 +13,8 @@
         },
         "StringLike": {
           "token.actions.githubusercontent.com:sub": [
-            "${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main",
-            "${OIDC_SUBJECT_PREFIX}:ref:refs/pull/*/merge"
+            "${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main:ref:refs/heads/main",
+            "${OIDC_SUBJECT_PREFIX}:ref:refs/pull/*/merge:pull_request"
           ]
         }
       }

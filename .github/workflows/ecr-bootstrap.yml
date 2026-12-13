@@ -24,7 +24,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment:
-      name: dev
+      name: dev-config
     permissions:
       contents: read
     outputs:
@@ -41,6 +41,8 @@ jobs:
   seed:
     name: Create repository and publish initial image
     needs: configuration
+    environment:
+      name: dev
     if: github.ref == 'refs/heads/main'
     # Explicit bootstrap exception: the private EC2 runner does not exist yet.
     runs-on: ubuntu-24.04

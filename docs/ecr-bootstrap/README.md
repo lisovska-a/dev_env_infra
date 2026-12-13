@@ -9,11 +9,10 @@ the private worker.
 
 The ECR job uses the existing GitHub OIDC provider and a separate role:
 `arn:aws:iam::${AWS_ACCOUNT_ID}:role/ecr-bootstrap-dev`. Its trust requires the immutable
-subject `${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main` and
-`aud=sts.amazonaws.com`. A configuration job reads non-secret values from `dev`;
-the AWS job keeps its existing main-ref OIDC subject. Existing trust relationships
-do not need changing just to load these values. See the configuration guide for
-the separate, coordinated trust-hardening procedure.
+subject `${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main:environment:dev` and
+`aud=sts.amazonaws.com`. The configuration job reads non-secret values from
+`dev-config`; both AWS write jobs select protected `dev` and require approval.
+See the configuration guide for the coordinated trust-hardening procedure.
 
 The runner infrastructure job uses `TF_APPLY_ROLE_ARN` with environment `dev`,
 exactly like the main Terraform apply. The ECR-only role receives no additional
@@ -42,7 +41,8 @@ role. BootstrapUser's direct policy currently excludes this new role name; the
 human deployment role can manage it. Do not grant those IAM setup actions to the
 workflow itself. The role's trust/permissions are reviewable JSON files alongside
 this guide. The GitHub identity provider and state bucket must already exist.
-No AWS access keys or secret GitHub variables are required.
+No AWS access keys are stored in GitHub. The separate destroy workflow uses a
+protected `TF_PLAN_PASSPHRASE` environment Secret for plan encryption.
 
 `permissions.json` grants ECR creation/configuration, image push/pull and cleanup
 only for `app-image-dev` in `us-east-1`, plus read/write access to its state object

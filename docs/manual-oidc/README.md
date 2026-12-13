@@ -1,11 +1,9 @@
 > **Deployment configuration:** load the `dev` settings as described in [../github-dev-configuration.md](../github-dev-configuration.md) before using these commands. IAM JSON sources are templates: render them into `.build/policies/` before pasting or applying. No account-specific `.tfvars` is committed.
 
-> **Current status:** GitHub protection rules are deferred by user choice. The
-> stricter trust JSONs and custom-subject configuration below are prepared but
-> have **not** been applied in AWS/GitHub. Live CI still uses the earlier
-> environment-based write trust. Apply the coordinated commands in “Main-only
-> OIDC and repository protections” before treating those JSONs as the live setup.
-> Branch-protection commands are optional reference, not a completed task.
+The hardened configuration uses a custom OIDC subject containing immutable repo
+identity, ref and context. Write roles require **main + environment dev**; the
+GitHub environment requires owner approval and main-only deployments. The source
+JSON files are templates; render them before applying.
 
 # Create the CI roles manually in AWS IAM
 
@@ -66,23 +64,17 @@ setup attempts. This is a manual snapshot of `scripts/policies/terraform-infra.j
 and `terraform-state.json`; review/update it manually when workload permissions
 change, keeping the CI identity protection statement and checking the size limit.
 
-## 3. Earlier environment-based trust (live setup; protections deferred)
+## 3. Deployment environment
 
-In **GitHub → repository Settings → Environments → dev**:
+Protect `dev` with the owner as required reviewer, main-only selected deployment
+branches (no tags), and administrator approval bypass disabled. Self-review is
+allowed for deployment approvals because the owner is the sole operator.
+Read-only configuration jobs use separate `dev-config`, with the same non-secret
+Variables and no Secrets/approval gate.
 
-- Configure required reviewers (verify this is supported by your repository plan).
-- Allow deployments from the selected **branch `main` only**, with no tags.
-- Disable approval bypass where available; prevent self-review if another reviewer
-  is available.
-
-The live apply trust currently uses the `:environment:dev` subject; the prepared
-replacement JSON uses an explicit main ref. Environment subjects do not
-include a branch, so the main-only environment rule is required to enforce the
-branch restriction. Adding the YAML alone does not create an approval gate.
-
-The workflow already references these exact role ARNs; no workflow change is needed.
-The manually-managed IAM roles do not need access to any bootstrap state path.
-The regular state remains `${TF_STATE_KEY}` in the existing S3 bucket.
+AWS trusts must enforce the main ref as well as the `dev` context. An environment
+subject alone does not prove the branch. Adding `environment: dev` to YAML alone
+does not configure any approval rule.
 
 ## Application command documents
 
@@ -129,52 +121,50 @@ Reference: [GitHub OIDC with AWS](https://docs.github.com/en/actions/how-tos/sec
 
 ## Main-only OIDC and repository protections
 
-The hardened trust JSONs use a customized subject containing `repo` and `ref`.
-The immutable repository IDs remain included. The write role accepts only
-`${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main`.
-The plan role accepts main and PR merge refs, with read-only permissions.
-Workflow filters additionally restrict PR plans to same-repository feature branches.
-An environment name alone is no longer used as proof of the branch.
+`github-subject.json` includes `repo`, `ref`, and `context`. With the verified
+immutable prefix, both the apply and ECR roles accept only:
+`${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main:environment:dev`.
+The plan role accepts main without an environment
+(`...:ref:refs/heads/main:ref:refs/heads/main`) and PR merge refs with
+`:pull_request` context. It remains read-only; state access is for trusted
+contributors only, not arbitrary fork code.
 
-Apply the AWS trusts **before** changing the GitHub subject. Do not change the
-GitHub setting if either AWS command fails; it would break the existing jobs.
-An administrator can temporarily attach `trust-update-permissions.json` to
-BootstrapUser to permit only these two role trust updates. Remove that temporary
-policy afterward. The currently connected bootstrap identity was denied this
-operation, so the live policies have not yet changed.
+Disable Actions and finish active jobs before a coordinated subject change.
+Update **all three** AWS trust policies, then apply GitHub's subject configuration.
+Use an IAM administrator or the authorized human deployment role, never CI itself:
 
 ```bash
-aws iam update-assume-role-policy --profile bootstrap \
+aws iam update-assume-role-policy --profile terraform-dev \
   --role-name terraform-plan-dev \
   --policy-document file://.build/policies/docs/manual-oidc/plan-trust.json &&
-aws iam update-assume-role-policy --profile bootstrap \
+aws iam update-assume-role-policy --profile terraform-dev \
   --role-name terraform-ci-apply-dev \
   --policy-document file://.build/policies/docs/manual-oidc/apply-trust.json &&
+aws iam update-assume-role-policy --profile terraform-dev \
+  --role-name ecr-bootstrap-dev \
+  --policy-document file://.build/policies/docs/ecr-bootstrap/trust.json &&
 gh api --method PUT repos/${REPOSITORY}/actions/oidc/customization/sub \
   --input docs/manual-oidc/github-subject.json
 ```
 
-After GitHub Pro is enabled for this private personal repository, apply:
+Do not change GitHub's subject if an AWS update fails. The narrower setup
+permission template covers the three exact role ARNs. The CI apply role cannot
+update its own trust or these other CI identities.
 
-```bash
-gh api --method PUT repos/${REPOSITORY}/branches/main/protection \
-  --input docs/manual-oidc/main-protection.json
-```
+After the repository is public, apply `main-protection.json`. It requires a PR,
+`App checks` and `Terraform checks` from GitHub Actions, current-base checks,
+resolved conversations, no force pushes/deletion, and includes administrators.
+There are **zero required approvals from another person**, by the sole owner's
+choice. GitHub cannot accept a self-approval on a PR; passing required checks lets
+the owner merge their own PR instead. Do not claim independent PR review is
+configured. Deployment approvals are separate and still required in `dev`.
 
-This requires PRs, one approval from another eligible reviewer, passing app and
-Terraform checks on the current base, resolved conversations, and protects main
-from force pushes/deletion. Administrators are included. Ensure a second reviewer
-is available: authors cannot approve their own PR. PR workflows run on all paths
-so required checks will not remain pending on documentation-only changes. Push
-workflows retain path filters to keep infrastructure/app delivery independent.
-Merge the workflow changes before enabling the required checks.
+Require approval of **all outside collaborators' workflow runs**, including return
+contributors. Keep PR execution on hosted workers, review modified workflow files
+before approval, and never enable write tokens or secrets for fork PRs. Enable
+secret scanning and push protection. Do not expose saved binary plans publicly;
+the destroy workflow publishes only encrypted plans and uses a `dev` Secret.
 
-GitHub Pro supports private branch protections, but native required reviewers
-for private deployment environments require GitHub Enterprise. Upgrading to Pro
-alone does not turn the current `dev` environment into a manual deployment gate.
-Choose an Enterprise environment gate or implement a separate manual-dispatch
-release approval flow before claiming the capstone approval requirement is met.
-
-Verify main OIDC success and PR read-only OIDC success after applying. Also test
-that a feature ref cannot assume the write role. Do not enable AWS write trust
-for wildcard refs to fix an authentication error.
+Run Terraform dev on main to verify read-only OIDC, plan, and the approval gate.
+Do not approve apply unless its plan is acceptable. A feature/PR/tag token cannot
+match the write-role subject; environment branch rules provide another check.

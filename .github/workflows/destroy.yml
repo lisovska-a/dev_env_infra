@@ -84,12 +84,17 @@ jobs:
         run: |
           terraform -chdir=infra/envs/dev plan -destroy -parallelism=4 \
             -var=lookup_ecr_repository=false -lock-timeout=5m -out=destroy.tfplan
+      - name: Encrypt workload plan before uploading
+        if: inputs.apply_destroy && steps.state.outputs.has_resources == 'true'
+        env:
+          TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
+        run: python3 scripts/protect-plan.py encrypt infra/envs/dev/destroy.tfplan infra/envs/dev/destroy.tfplan.gpg
       - name: Save workload plan for the apply job
         if: inputs.apply_destroy && steps.state.outputs.has_resources == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: workload-destroy-plan
-          path: infra/envs/dev/destroy.tfplan
+          path: infra/envs/dev/destroy.tfplan.gpg
           retention-days: 1
           if-no-files-found: error
           overwrite: true
@@ -100,7 +105,7 @@ jobs:
       - name: Remove local plan and backend cache
         if: always()
         run: |
-          rm -f infra/envs/dev/destroy.tfplan
+          rm -f infra/envs/dev/destroy.tfplan infra/envs/dev/destroy.tfplan.gpg
           rm -rf infra/envs/dev/.terraform
 
   plan_ecr:
@@ -109,7 +114,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Preserve the existing main-ref OIDC subject; settings come from the dev job.
+    environment:
+      name: dev
     permissions:
       contents: read
       id-token: write
@@ -151,12 +157,17 @@ jobs:
       - name: Terraform destroy plan for ECR
         if: steps.state.outputs.has_resources == 'true'
         run: terraform -chdir=infra/bootstrap/ecr plan -destroy -lock-timeout=5m -out=destroy.tfplan
+      - name: Encrypt ECR plan before uploading
+        if: inputs.apply_destroy && steps.state.outputs.has_resources == 'true'
+        env:
+          TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
+        run: python3 scripts/protect-plan.py encrypt infra/bootstrap/ecr/destroy.tfplan infra/bootstrap/ecr/destroy.tfplan.gpg
       - name: Save ECR plan for the apply job
         if: inputs.apply_destroy && steps.state.outputs.has_resources == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ecr-destroy-plan
-          path: infra/bootstrap/ecr/destroy.tfplan
+          path: infra/bootstrap/ecr/destroy.tfplan.gpg
           retention-days: 1
           if-no-files-found: error
           overwrite: true
@@ -170,7 +181,7 @@ jobs:
       - name: Remove local plan and backend cache
         if: always()
         run: |
-          rm -f infra/bootstrap/ecr/destroy.tfplan
+          rm -f infra/bootstrap/ecr/destroy.tfplan infra/bootstrap/ecr/destroy.tfplan.gpg
           rm -rf infra/bootstrap/ecr/.terraform
 
   apply_workloads:
@@ -220,6 +231,11 @@ jobs:
         with:
           name: workload-destroy-plan
           path: infra/envs/dev
+      - name: Decrypt workload plan after environment approval
+        if: needs.plan_workloads.outputs.has_resources == 'true'
+        env:
+          TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
+        run: python3 scripts/protect-plan.py decrypt infra/envs/dev/destroy.tfplan.gpg infra/envs/dev/destroy.tfplan
       - name: Apply workload destroy plan
         if: needs.plan_workloads.outputs.has_resources == 'true'
         run: terraform -chdir=infra/envs/dev apply -parallelism=4 -lock-timeout=5m destroy.tfplan
@@ -235,7 +251,7 @@ jobs:
       - name: Remove local plan and backend cache
         if: always()
         run: |
-          rm -f infra/envs/dev/destroy.tfplan
+          rm -f infra/envs/dev/destroy.tfplan infra/envs/dev/destroy.tfplan.gpg
           rm -rf infra/envs/dev/.terraform
 
   apply_ecr:
@@ -244,7 +260,8 @@ jobs:
     if: github.ref == 'refs/heads/main' && inputs.apply_destroy
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Preserve the main-ref OIDC subject; reuse the configuration from the plan.
+    environment:
+      name: dev
     permissions:
       contents: read
       id-token: write
@@ -283,6 +300,11 @@ jobs:
         with:
           name: ecr-destroy-plan
           path: infra/bootstrap/ecr
+      - name: Decrypt ECR plan after environment approval
+        if: needs.plan_ecr.outputs.has_resources == 'true'
+        env:
+          TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
+        run: python3 scripts/protect-plan.py decrypt infra/bootstrap/ecr/destroy.tfplan.gpg infra/bootstrap/ecr/destroy.tfplan
       - name: Apply ECR destroy plan
         if: needs.plan_ecr.outputs.has_resources == 'true'
         run: terraform -chdir=infra/bootstrap/ecr apply -lock-timeout=5m destroy.tfplan
@@ -313,5 +335,5 @@ jobs:
       - name: Remove local plan and backend cache
         if: always()
         run: |
-          rm -f infra/bootstrap/ecr/destroy.tfplan
+          rm -f infra/bootstrap/ecr/destroy.tfplan infra/bootstrap/ecr/destroy.tfplan.gpg
           rm -rf infra/bootstrap/ecr/.terraform

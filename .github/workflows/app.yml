@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, "feature/**"]
     paths:
       - "app/**"
       - "scripts/promote-image.py"
@@ -75,6 +75,7 @@ jobs:
           python -m unittest discover -s scripts/tests -p 'test_*.py' -v
 
   dependency_audit:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     name: Python dependency audit
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -109,13 +110,13 @@ jobs:
   build:
     name: Build app image
     needs: [test, dependency_audit]
-    # Never execute fork code on the persistent privileged EC2 worker.
+    # PR/feature builds are isolated from the persistent EC2 worker and its IAM role.
     if: >-
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       startsWith(github.head_ref, 'feature/')) ||
-      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
-    runs-on: [self-hosted, Linux, X64, dev]
+      always() && needs.test.result == 'success' &&
+      (needs.dependency_audit.result == 'success' || needs.dependency_audit.result == 'skipped') &&
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' ||
+       startsWith(github.ref, 'refs/heads/feature/'))
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && '["self-hosted","Linux","X64","dev"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 30
     outputs:
       image_artifact_id: ${{ steps.image_artifact.outputs.artifact-id }}
@@ -163,6 +164,7 @@ jobs:
   image_scan:
     name: Container vulnerability scan
     needs: build
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     defaults:
       run:
         shell: bash
@@ -342,3 +344,24 @@ jobs:
       - name: Clean up release metadata
         if: always()
         run: rm -rf "$RUNNER_TEMP/app-migration"
+
+  checks:
+    name: App checks
+    if: always()
+    needs: [test, dependency_audit, build, image_scan]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require the complete validation chain
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          FEATURE_PUSH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/') }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          results = json.loads(os.environ['RESULTS'])
+          required = ['test', 'build'] if os.environ['FEATURE_PUSH'] == 'true' else list(results)
+          failed = [name for name in required if results[name]['result'] != 'success']
+          if failed:
+              raise SystemExit('Required app checks did not pass: ' + ', '.join(failed))
+          PYTHON

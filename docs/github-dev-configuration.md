@@ -1,11 +1,12 @@
 # GitHub dev configuration
 
-All five workflows load configuration from `environment: dev` through
-`.github/actions/dev-config` and `${{ toJSON(vars) }}`. The action validates the
-settings and exports shell variables and matching `TF_VAR_*` inputs. Existing
-plan/ECR jobs receive a validated non-secret configuration output from a dev-bound
-configuration job, preserving their current ref-based OIDC identities. AWS role
-assumption still uses OIDC, with no access keys stored in GitHub.
+Deployment jobs load configuration from protected `environment: dev` through
+`.github/actions/dev-config` and `${{ toJSON(vars) }}`. Read-only configuration
+jobs in Terraform and pre-setup use `dev-config`, which contains the same 25
+non-secret Variables and no Secrets. This lets PR validation read identifiers
+without selecting the main-only deployment environment or requesting approval.
+Keep the Variables in both environments aligned when changing configuration.
+AWS credentials still come only from short-lived OIDC/STS sessions.
 
 Go to **Settings → Environments → dev → Environment variables**. Create these
 configuration **Variables**. Example account IDs below are placeholders. Your
@@ -63,10 +64,16 @@ Changing variables does not rename existing AWS resources automatically.
 
 ## Secrets
 
-No new GitHub environment **Secrets** are required by these workflows:
+Create **`TF_PLAN_PASSPHRASE`** in `dev` as a strong random secret (at least 43
+characters). The destroy workflow encrypts its binary plans with GnuPG AES-256
+and integrity protection before uploading artifacts, and decrypts them only in
+protected jobs. Keep this key unchanged while encrypted plans may still be used.
+Never publish raw binary plans: they contain sensitive state even when console
+output hides it. Other credentials remain in their existing stores:
 
 | Credential | Storage and access |
 | --- | --- |
+| Terraform plan encryption passphrase | GitHub `dev` environment Secret `TF_PLAN_PASSPHRASE`; never a Variable |
 | RDS password | RDS-managed AWS Secrets Manager secret; app EC2 role reads it at runtime |
 | GitHub runner PAT | AWS SSM Parameter Store `SecureString` at `SSM_RUNNER_TOKEN_PARAMETER`; worker role reads it during registration |
 | AWS deployment credentials | Short-lived GitHub OIDC / STS credentials |
@@ -119,32 +126,31 @@ not alter live IAM policies or existing AWS resources.
 
 ## Environment access and OIDC
 
-Pure app tests, dependency audits, image scans and Terraform validation run
-without `dev`. Fork PRs cannot reach the AWS jobs or the self-hosted runner.
-Trusted same-repository feature PRs may still run a read-only Terraform plan;
-its configuration job selects `dev`, but the plan job itself retains its existing
-OIDC subject. If you add environment branch restrictions/reviewers, account for
-the configuration job. Environment rules apply to every job selecting `dev`,
-including the configuration reader.
+`dev` requires approval from the repository owner, permits only branch `main`,
+and does not allow administrator approval bypass. Self-review is allowed for
+**deployment runs**, so the owner can approve their own deployments. This is
+different from PR review: GitHub does not permit authors to approve their own PR.
+Main therefore requires a PR, passing `App checks` and `Terraform checks`, and
+resolved conversations, but zero approvals from another person by owner choice.
 
-This refactor preserves the environment bindings of the AWS jobs: apply/app/
-migration/rollback/workload-destroy jobs use `dev`; plan and ECR jobs receive only
-configuration outputs and keep their existing OIDC identities. The configuration
-reader has `contents: read` and no OIDC permission. No IAM trust update is required
-solely to externalize these values. The prepared hardened trust templates use
-the explicit custom OIDC claim keys `repo` and `ref`
-(`docs/manual-oidc/github-subject.json`). With that customization, subjects remain
-`${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main` or the permitted PR merge ref even
-when a job selects an environment. Set `OIDC_SUBJECT_PREFIX` to your verified
-immutable prefix from GitHub, not to the example IDs.
+The custom OIDC subject includes `repo`, `ref`, and `context`, preserving the
+immutable repository IDs. Both write roles require exactly:
+`${OIDC_SUBJECT_PREFIX}:ref:refs/heads/main:environment:dev`.
+A feature/PR/tag ref or another environment does not match. The read-only plan
+role permits main without an environment and PR merge refs; the workflow limits
+PR plans to trusted same-repository `feature/*` branches. Forks get hosted tests,
+build/scan and validation, with no planned AWS access.
 
-If separately applying the prepared hardened trust templates, verify the actual
-GitHub subject configuration and live IAM trusts. If the coordinated repo/ref
-configuration has not been applied yet, follow
-`docs/manual-oidc/README.md`: update all affected role trusts (including ECR) before
-enabling the GitHub customization. Until then, the default environment subject is
-different from a main-ref subject. Avoid widening trust to wildcard repositories
-or refs to work around a mismatch. No live trust is changed automatically here.
+All PR/feature app builds use disposable GitHub-hosted runners. Only main app
+builds and trusted main apply/deploy/migrate/rollback jobs use the EC2 runner.
+Require workflow approval for **all outside collaborators** and review changes to
+workflow definitions before approving an outside run: a PR can edit YAML guards.
+The persistent worker has Docker and an AWS instance role, so do not approve
+untrusted changes that route work onto it. Environment approvals alone do not
+isolate a compromised persistent worker. AWS's metadata-disable environment flag
+is not a security boundary against deliberately malicious code.
+
+See [manual IAM setup](manual-oidc/README.md) for the coordinated trust updates.
 
 ## Before making the repository public
 
@@ -154,13 +160,17 @@ the old identifiers.** They are not credentials, but a requirement to hide them
 from the full public history needs a separate, deliberate history rewrite.
 
 Review the complete Git history for real credentials; rotate any exposed token or
-password before publication. A targeted scan is not a guarantee that every secret
-format has been detected. Review old Actions artifacts/logs too: plans, deployment
-metadata and URLs can contain resource details. Keep remote state and all real
-credential files private. Configure the planned GitHub protections before exposing
-the self-hosted CI setup publicly. This task does not change repository visibility,
-rewrite Git history, publish artifacts, or run an AWS deployment.
+password before publication. Review available Actions logs and artifacts too.
+Account IDs, ARNs, names and state paths are identifiers, not login credentials;
+old commits may still contain them. Keep remote state private. Do not upload raw
+saved Terraform plans, even with `sensitive = true`.
+
+For a visibility transition, disable Actions first, publish the audited code,
+then configure main protection, `dev` approvals/main-only branches, outside-PR
+approval and secret scanning/push protection. Verify them before enabling Actions.
+The app is a shared unauthenticated demo: use mock data only. RDS remains private,
+but app visitors can read, edit and delete all tasks/notes through its public API.
 
 References: [GitHub configuration variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables),
-[vars context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#vars-context),
-[OIDC subject customization](https://docs.github.com/en/actions/reference/security/oidc).
+[OIDC subject customization](https://docs.github.com/en/actions/reference/security/oidc),
+[sensitive Terraform plans](https://developer.hashicorp.com/terraform/cli/commands/plan).

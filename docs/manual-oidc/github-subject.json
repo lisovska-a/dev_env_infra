@@ -3,6 +3,7 @@
   "use_immutable_subject": true,
   "include_claim_keys": [
     "repo",
-    "ref"
+    "ref",
+    "context"
   ]
 }
