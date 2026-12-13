@@ -116,6 +116,8 @@ jobs:
       (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
     runs-on: [self-hosted, Linux, X64, dev]
     timeout-minutes: 30
+    outputs:
+      image_artifact_id: ${{ steps.image_artifact.outputs.artifact-id }}
     defaults:
       run:
         shell: bash
@@ -141,6 +143,7 @@ jobs:
           printf '{"commit":"%s","image":"%s","image_id":"%s","archive_sha256":"%s"}\n' \
             "$SOURCE_SHA" "$image" "$image_id" "$archive_sha256" > .build/image.json
       - name: Save image and build metadata for downstream jobs
+        id: image_artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-image-${{ github.run_id }}-${{ github.run_attempt }}
@@ -167,9 +170,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Require the build artifact reference
+        env:
+          IMAGE_ARTIFACT_ID: ${{ needs.build.outputs.image_artifact_id }}
+        run: '[[ "$IMAGE_ARTIFACT_ID" =~ ^[0-9]+$ ]]'
       - uses: actions/download-artifact@v4
         with:
-          name: app-image-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.build.outputs.image_artifact_id }}
+          merge-multiple: true
           path: .build
       - name: Fail on HIGH or CRITICAL image vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
@@ -198,6 +206,9 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64, dev]
     timeout-minutes: 60
+    outputs:
+      promotion_artifact_id: ${{ steps.published_image.outputs.artifact-id }}
+      deployment_artifact_id: ${{ steps.deployment_result.outputs.artifact-id }}
     concurrency:
       group: aws-dev-deployment
       cancel-in-progress: false
@@ -225,10 +236,15 @@ jobs:
           allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           audience: sts.amazonaws.com
           unset-current-credentials: true
-      - name: Download the scanned image artifact
+      - name: Require the scanned image artifact reference
+        env:
+          IMAGE_ARTIFACT_ID: ${{ needs.build.outputs.image_artifact_id }}
+        run: '[[ "$IMAGE_ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+      - name: Download the scanned image by immutable artifact ID
         uses: actions/download-artifact@v4
         with:
-          name: app-image-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.build.outputs.image_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/app-image
       - name: Promote scanned image to ECR without rebuilding
         working-directory: .
@@ -239,6 +255,7 @@ jobs:
             --query 'repositories[0].repositoryUri' --output text)
           python3 scripts/promote-image.py "$RUNNER_TEMP/app-image" "$repository_url"
       - name: Save published image metadata
+        id: published_image
         uses: actions/upload-artifact@v4
         with:
           name: published-image-${{ github.run_id }}-${{ github.run_attempt }}
@@ -250,6 +267,7 @@ jobs:
         run: |
           python3 scripts/deploy-app.py "$RUNNER_TEMP/app-image/promotion.json" "$APP_ASG_NAME"
       - name: Save SSM deployment result
+        id: deployment_result
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -303,13 +321,20 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
           allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           unset-current-credentials: true
+      - name: Require the successful deployment's artifact references
+        env:
+          DEPLOYMENT_ARTIFACT_ID: ${{ needs.deploy.outputs.deployment_artifact_id }}
+          PROMOTION_ARTIFACT_ID: ${{ needs.deploy.outputs.promotion_artifact_id }}
+        run: '[[ "$DEPLOYMENT_ARTIFACT_ID" =~ ^[0-9]+$ && "$PROMOTION_ARTIFACT_ID" =~ ^[0-9]+$ ]]'
       - uses: actions/download-artifact@v4
         with:
-          name: app-deployment-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.deploy.outputs.deployment_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/app-migration
       - uses: actions/download-artifact@v4
         with:
-          name: published-image-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.deploy.outputs.promotion_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/app-migration
       - name: Apply numbered migrations through SSM
         run: python3 scripts/migrate-db.py "$RUNNER_TEMP/app-migration/deployment.json"

@@ -450,6 +450,12 @@ App delivery now has a separate main-only `migrate` job after deployment. It
 explicitly downloads the deployment and promotion artifacts, invokes SSM on the
 same backend instance, verifies that it still runs the deployed digest, then
 executes numbered SQL migrations. The backend alone reads the RDS managed secret.
+Build/deploy jobs expose their uploaded artifact IDs as job outputs. Consumers
+download those exact IDs instead of computing names from their own run attempt.
+This lets a scan, deployment or migration job be re-run without looking for an
+artifact that its successful producer never uploaded in the new attempt. Empty
+artifact references fail before download. Artifact expiry still requires a fresh
+workflow run. See [GitHub artifact IDs](https://github.com/actions/download-artifact#download-artifacts-by-id).
 After the schema is ready, the document runs `flask seed-demo` inside the deployed
 container. A transactional marker makes sample-data insertion a one-time action.
 The final mark-good check uses `/ready` to verify DB access/schema; deployment and
