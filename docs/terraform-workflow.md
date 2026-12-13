@@ -143,6 +143,32 @@ approval it deploys the recorded digest, checks health and only then restores
 with the previous application release. A live rollback demonstration remains
 separate from unit-test coverage.
 
+## Dynamic README release status
+
+After migration/readiness and known-good marking, the app workflow records its
+version, source commit and digest in the GitHub Deployments API. Rollback records
+the restored image's original commit, not the commit that ran the rollback
+workflow. Workload teardown records `not deployed` and clears the source commit.
+The README's Shields dynamic JSON badges read the latest record; caching may delay
+the visual update. The history remains available in GitHub Deployments.
+
+`scripts/publish-release-status.py` writes only to `daylight-dev-status`, a
+**metadata-only environment**. No job runs in that environment and it has no
+secrets; it does not replace protected `dev` or authorize an AWS deployment.
+Only the already-protected final migration, rollback and workload teardown jobs
+receive `deployments: write`. They pass GitHub's automatic token to this one step.
+No PAT, repository-content write, bot commit or branch-protection bypass is used.
+The public payload contains version/commit/digest/action/run link, not AWS keys,
+passwords, account IDs or private ECR URLs. Failed build/deploy/migration attempts
+and seed-image publication do not update it. A retry of the same record reuses it.
+
+This records verified workflow outcomes, not live instance inspection. Changes
+made outside the workflows are not automatically reflected. If publishing status
+fails after successful delivery, the reporting step fails and the previous badge
+can remain; the deployed app is not rolled back just because metadata failed.
+During teardown, reporting failure produces a warning instead, so a GitHub
+metadata outage cannot block deletion of the remaining ECR images/repository.
+
 ## Hosted destroy and encrypted plans
 
 `apply_destroy` defaults to false. Workload and ECR plan jobs run first. Selecting
